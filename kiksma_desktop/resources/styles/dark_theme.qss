@@ -1,0 +1,175 @@
+/* KIKSMA AI VIDEO STUDIO — Dark Pro Studio Theme */
+
+QMainWindow, QDialog {
+    background-color: #0B1120;
+    color: #E2E8F0;
+    font-family: "Kantumruy Pro", "Khmer OS Battambang", "Segoe UI", sans-serif;
+    font-size: 13px;
+}
+
+QWidget {
+    color: #E2E8F0;
+}
+
+QMenuBar {
+    background-color: #0F172A;
+    color: #E2E8F0;
+    border-bottom: 1px solid #1E293B;
+    padding: 4px 8px;
+}
+
+QMenuBar::item:selected {
+    background-color: #1E293B;
+    border-radius: 4px;
+}
+
+QMenu {
+    background-color: #0F172A;
+    color: #E2E8F0;
+    border: 1px solid #334155;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 7px 24px 7px 14px;
+    border-radius: 4px;
+}
+
+QMenu::item:selected {
+    background-color: #0EA5E9;
+    color: #06121E;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: #1E293B;
+    margin: 4px 8px;
+}
+
+QToolBar {
+    background-color: #0F172A;
+    border-bottom: 1px solid #1E293B;
+    spacing: 6px;
+    padding: 6px 10px;
+}
+
+QDockWidget {
+    titlebar-close-icon: none;
+    color: #E2E8F0;
+}
+
+QDockWidget::title {
+    background-color: #111C33;
+    border-bottom: 1px solid #1E293B;
+    padding: 7px 10px;
+    font-weight: 600;
+}
+
+QFrame#previewPanel, QFrame#tablePanel, QFrame#timelinePanel {
+    background-color: #0F172A;
+    border: 1px solid #1E293B;
+    border-radius: 10px;
+}
+
+QPushButton {
+    background-color: #1E293B;
+    color: #E2E8F0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: #273549;
+    border-color: #38BDF8;
+}
+
+QPushButton:pressed {
+    background-color: #0EA5E9;
+    color: #06121E;
+}
+
+QPushButton:disabled {
+    background-color: #111827;
+    color: #475569;
+    border-color: #1E293B;
+}
+
+QPushButton#primaryActionBtn {
+    background-color: #10B981;
+    color: #04130D;
+    border: 1px solid #34D399;
+}
+
+QPushButton#primaryActionBtn:hover {
+    background-color: #34D399;
+}
+
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {
+    background-color: #09101F;
+    color: #F8FAFC;
+    border: 1px solid #293852;
+    border-radius: 6px;
+    padding: 5px 8px;
+    selection-background-color: #0284C7;
+}
+
+QLineEdit:focus, QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus {
+    border-color: #38BDF8;
+}
+
+QTableWidget {
+    background-color: #09101F;
+    alternate-background-color: #0E1729;
+    color: #F1F5F9;
+    gridline-color: #1E293B;
+    border: 1px solid #1E293B;
+    border-radius: 8px;
+    selection-background-color: #164E63;
+    selection-color: #ECFEFF;
+}
+
+QHeaderView::section {
+    background-color: #131F36;
+    color: #93C5FD;
+    border: none;
+    border-right: 1px solid #1E293B;
+    border-bottom: 1px solid #293852;
+    padding: 7px 8px;
+    font-weight: 700;
+}
+
+QSlider::groove:horizontal {
+    height: 5px;
+    background: #1E293B;
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: #38BDF8;
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+
+QProgressBar {
+    background-color: #09101F;
+    border: 1px solid #1E293B;
+    border-radius: 5px;
+    text-align: center;
+    color: #E2E8F0;
+    min-height: 16px;
+}
+
+QProgressBar::chunk {
+    background-color: #10B981;
+    border-radius: 4px;
+}
+
+QStatusBar {
+    background-color: #0F172A;
+    border-top: 1px solid #1E293B;
+    color: #94A3B8;
+}

@@ -1,0 +1,673 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>BatchTranslationDialog</class>
+ <widget class="QDialog" name="BatchTranslationDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>900</width>
+    <height>680</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Batch Translation &amp; Custom Glossaries — KIKSMA AI VIDEO STUDIO</string>
+  </property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="spacing">
+    <number>8</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="headerLabel">
+     <property name="text">
+      <string>Translate multiple subtitle files (.srt, .vtt, .txt) or SQLite studio projects simultaneously with reusable custom glossaries.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QTabWidget" name="mainTabs">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="tabFiles">
+      <attribute name="title">
+       <string>1. Batch Subtitle Files</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="filesTabLayout">
+       <item>
+        <layout class="QHBoxLayout" name="fileButtonsRow">
+         <item>
+          <widget class="QPushButton" name="addFilesBtn">
+           <property name="text">
+            <string>+ Add Subtitle Files...</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="removeFilesBtn">
+           <property name="text">
+            <string>Remove Selected</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="clearFilesBtn">
+           <property name="text">
+            <string>Clear List</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="filesSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="filesSplitRow">
+         <item>
+          <layout class="QVBoxLayout" name="fileListCol">
+           <item>
+            <widget class="QLabel" name="lblFilesQueue">
+             <property name="text">
+              <string>Subtitle Files Queue (.srt, .vtt, .txt):</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="fileListWidget">
+             <property name="selectionMode">
+              <enum>QAbstractItemView::ExtendedSelection</enum>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QVBoxLayout" name="fileGlossaryCol">
+           <item>
+            <widget class="QLabel" name="lblFileGlossaries">
+             <property name="text">
+              <string>Apply Custom Glossaries (check to combine):</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="fileGlossaryListWidget"/>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QFormLayout" name="filesOptionsForm">
+         <item row="0" column="0">
+          <widget class="QLabel" name="lblOutputDir">
+           <property name="text">
+            <string>Output Directory:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <layout class="QHBoxLayout" name="outputDirRow">
+           <item>
+            <widget class="QLineEdit" name="outputDirEdit"/>
+           </item>
+           <item>
+            <widget class="QPushButton" name="browseOutputDirBtn">
+             <property name="text">
+              <string>Browse...</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="lblFileLanguages">
+           <property name="text">
+            <string>Source / Target Language:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <layout class="QHBoxLayout" name="fileLangRow">
+           <item>
+            <widget class="QComboBox" name="fileSourceLangCombo"/>
+           </item>
+           <item>
+            <widget class="QLabel" name="lblArrowFile">
+             <property name="text">
+              <string>-&gt;</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QComboBox" name="fileTargetLangCombo"/>
+           </item>
+           <item>
+            <widget class="QLabel" name="lblOutputFmt">
+             <property name="text">
+              <string>Format:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QComboBox" name="outputFormatCombo"/>
+           </item>
+           <item>
+            <widget class="QLabel" name="lblFileWorkers">
+             <property name="text">
+              <string>Parallel Workers:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="fileWorkersSpin">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>8</number>
+             </property>
+             <property name="value">
+              <number>4</number>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="filesRunRow">
+         <item>
+          <widget class="QCheckBox" name="fileEnforceGlossaryCheck">
+           <property name="text">
+            <string>Enforce deterministic glossary terms after AI translation</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="filesRunSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="startFilesBatchBtn">
+           <property name="text">
+            <string>Translate Subtitle Files Simultaneously</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="tabProjects">
+      <attribute name="title">
+       <string>2. Batch Projects</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="projectsTabLayout">
+       <item>
+        <layout class="QHBoxLayout" name="projectButtonsRow">
+         <item>
+          <widget class="QPushButton" name="refreshProjectsBtn">
+           <property name="text">
+            <string>Refresh Projects</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="selectAllProjectsBtn">
+           <property name="text">
+            <string>Select All</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="clearProjectsBtn">
+           <property name="text">
+            <string>Uncheck All</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="projectsSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="projectsSplitRow">
+         <item>
+          <layout class="QVBoxLayout" name="projectListCol">
+           <item>
+            <widget class="QLabel" name="lblSavedProjects">
+             <property name="text">
+              <string>Saved SQLite Studio Projects (check to include):</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="projectListWidget"/>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QVBoxLayout" name="projGlossaryCol">
+           <item>
+            <widget class="QLabel" name="lblProjGlossaries">
+             <property name="text">
+              <string>Apply Custom Glossaries (check to combine):</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="projGlossaryListWidget"/>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="projectOptionsRow">
+         <item>
+          <widget class="QLabel" name="lblProjTarget">
+           <property name="text">
+            <string>Target Language:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="projTargetLangCombo"/>
+         </item>
+         <item>
+          <widget class="QLabel" name="lblProjWorkers">
+           <property name="text">
+            <string>Parallel Workers:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSpinBox" name="projWorkersSpin">
+           <property name="minimum">
+            <number>1</number>
+           </property>
+           <property name="maximum">
+            <number>8</number>
+           </property>
+           <property name="value">
+            <number>4</number>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QCheckBox" name="skipTranslatedCheck">
+           <property name="text">
+            <string>Skip rows already translated</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QCheckBox" name="projEnforceGlossaryCheck">
+           <property name="text">
+            <string>Enforce glossary post-process</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="projRunSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="startProjectsBatchBtn">
+           <property name="text">
+            <string>Translate Projects Simultaneously</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="tabGlossaries">
+      <attribute name="title">
+       <string>3. Custom Glossaries</string>
+      </attribute>
+      <layout class="QHBoxLayout" name="glossariesTabLayout">
+       <item>
+        <layout class="QVBoxLayout" name="glossaryLeftCol">
+         <item>
+          <widget class="QLabel" name="lblSavedGlossaries">
+           <property name="text">
+            <string>Saved Glossaries:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QListWidget" name="glossaryListWidget"/>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="glossaryCrudRow">
+           <item>
+            <widget class="QPushButton" name="newGlossaryBtn">
+             <property name="text">
+              <string>+ New</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="deleteGlossaryBtn">
+             <property name="text">
+              <string>Delete</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="glossaryImportRow">
+           <item>
+            <widget class="QPushButton" name="importCsvBtn">
+             <property name="text">
+              <string>Import CSV</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="exportCsvBtn">
+             <property name="text">
+              <string>Export CSV</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="glossaryJsonRow">
+           <item>
+            <widget class="QPushButton" name="importJsonBtn">
+             <property name="text">
+              <string>Import JSON</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="exportJsonBtn">
+             <property name="text">
+              <string>Export JSON</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="glossaryRightCol">
+         <item>
+          <layout class="QFormLayout" name="glossaryMetaForm">
+           <item row="0" column="0">
+            <widget class="QLabel" name="lblGlossName">
+             <property name="text">
+              <string>Glossary Name:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLineEdit" name="glossaryNameEdit">
+             <property name="placeholderText">
+              <string>e.g. Khmer Tech &amp; Brand Terms</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="lblGlossLangs">
+             <property name="text">
+              <string>Source / Target:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <layout class="QHBoxLayout" name="glossLangRow">
+             <item>
+              <widget class="QComboBox" name="glossSourceLangCombo"/>
+             </item>
+             <item>
+              <widget class="QLabel" name="lblGlossArrow">
+               <property name="text">
+                <string>-&gt;</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QComboBox" name="glossTargetLangCombo"/>
+             </item>
+            </layout>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel" name="lblGlossDesc">
+             <property name="text">
+              <string>Description:</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QLineEdit" name="glossaryDescEdit">
+             <property name="placeholderText">
+              <string>Optional notes about domain or character names</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="QTableWidget" name="glossaryTermsTable">
+           <property name="columnCount">
+            <number>5</number>
+           </property>
+           <column>
+            <property name="text">
+             <string>Source Term</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string>Target Term (Khmer/Unicode)</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string>Case Sensitive</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string>Whole Word</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string>Notes</string>
+            </property>
+           </column>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="glossaryTermsActionRow">
+           <item>
+            <widget class="QPushButton" name="addTermBtn">
+             <property name="text">
+              <string>+ Add Term</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="removeTermBtn">
+             <property name="text">
+              <string>Remove Term</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="glossarySaveSpacer">
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>40</width>
+               <height>20</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="saveGlossaryBtn">
+             <property name="text">
+              <string>Save Glossary</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="progressRow">
+     <item>
+      <widget class="QProgressBar" name="batchProgressBar">
+       <property name="value">
+        <number>0</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="cancelBatchBtn">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="text">
+        <string>Cancel</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="batchStatusLabel">
+     <property name="text">
+      <string>Ready for batch translation.</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QTableWidget" name="resultsTable">
+     <property name="maximumSize">
+      <size>
+       <width>16777215</width>
+       <height>155</height>
+      </size>
+     </property>
+     <property name="columnCount">
+      <number>4</number>
+     </property>
+     <column>
+      <property name="text">
+       <string>Target</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Status</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Rows / Glossary Hits</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Output / Details</string>
+      </property>
+     </column>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="footerRow">
+     <item>
+      <spacer name="footerSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="closeDialogBtn">
+       <property name="text">
+        <string>Close</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
