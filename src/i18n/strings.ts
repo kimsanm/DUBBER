@@ -32,7 +32,7 @@ export const RENDERING_PROFILES: Array<{
     preset: {
       renderingProfile: "speed_gpu",
       translatorProvider: "gemini-fast",
-      geminiModel: "gemini-3.1-flash-lite",
+      geminiModel: "gemini-3.5-flash-lite",
       qualityMode: "lite",
       whisperMode: "fast",
       separateMode: "gpu",
@@ -67,7 +67,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   whisperDiagnostics: "basic",
   translationMode: "natural",
   targetLanguage: "km",
-  ttsProvider: "gemini",
+  ttsProvider: "free",
   ttsVoiceGender: "auto",
   speakerDiarization: true,
   speakingSpeed: 1.0,

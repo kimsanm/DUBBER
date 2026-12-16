@@ -66,9 +66,21 @@ export default function App() {
   const [settings, setSettings] = useState<EngineSettings>(() => {
     try {
       const saved = localStorage.getItem(SETTINGS_KEY);
-      return saved
-        ? { ...DEFAULT_ENGINE_SETTINGS, ...JSON.parse(saved) }
-        : DEFAULT_ENGINE_SETTINGS;
+      if (!saved) return DEFAULT_ENGINE_SETTINGS;
+      const merged: EngineSettings = {
+        ...DEFAULT_ENGINE_SETTINGS,
+        ...JSON.parse(saved),
+      };
+      if (merged.geminiModel === "gemini-3.1-flash-lite") {
+        merged.geminiModel = "gemini-3.5-flash-lite";
+      }
+      const migratedKey = "produbber_free_mode_v1";
+      if (!localStorage.getItem(migratedKey)) {
+        merged.ttsProvider = "free";
+        localStorage.setItem(migratedKey, "1");
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+      }
+      return merged;
     } catch {
       return DEFAULT_ENGINE_SETTINGS;
     }
@@ -131,7 +143,16 @@ export default function App() {
         listCloudProjects(user.uid),
       ]);
       if (cloudPrefs) {
-        setSettings((prev) => ({ ...prev, ...cloudPrefs }));
+        setSettings((prev) => {
+          const next = { ...prev, ...cloudPrefs };
+          if (next.geminiModel === "gemini-3.1-flash-lite") {
+            next.geminiModel = "gemini-3.5-flash-lite";
+          }
+          if (!cloudPrefs.ttsProvider) {
+            next.ttsProvider = "free";
+          }
+          return next;
+        });
       }
       setCloudProjects(savedList);
     } catch (err) {

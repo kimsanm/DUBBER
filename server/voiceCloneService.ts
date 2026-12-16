@@ -575,19 +575,31 @@ export async function synthesizeWithClonedVoiceModel(params: {
     similarity * 100
   )}%)`;
 
-  const rawWavBuffer =
-    params.ttsProvider === "free"
-      ? await generateFreeSpeechWavBuffer({
-          text: params.text,
-          voiceName: baseVoice,
-          targetLanguage: params.model.language || "km",
-          gender: params.model.gender,
-        })
-      : await generateSpeechWavBuffer({
-          text: params.text,
-          voiceName: baseVoice,
-          style: styleInstruction,
-        });
+  const useGeminiTts = params.ttsProvider === "gemini";
+  let rawWavBuffer: Buffer;
+  if (!useGeminiTts) {
+    rawWavBuffer = await generateFreeSpeechWavBuffer({
+      text: params.text,
+      voiceName: baseVoice,
+      targetLanguage: params.model.language || "km",
+      gender: params.model.gender,
+    });
+  } else {
+    try {
+      rawWavBuffer = await generateSpeechWavBuffer({
+        text: params.text,
+        voiceName: baseVoice,
+        style: styleInstruction,
+      });
+    } catch {
+      rawWavBuffer = await generateFreeSpeechWavBuffer({
+        text: params.text,
+        voiceName: baseVoice,
+        targetLanguage: params.model.language || "km",
+        gender: params.model.gender,
+      });
+    }
+  }
 
   return applyCloneAcousticShaping({
     rawWavBuffer,

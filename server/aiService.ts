@@ -149,19 +149,33 @@ function parseJsonSafe<T>(raw: string | undefined, fallback: T): T {
   }
 }
 
+function normalizeFreeTierModel(requested?: string): string {
+  const clean = (requested || "").trim();
+  if (!clean) return "gemini-4-hydrogen";
+  if (clean === "gemini-3.5-flash-lite" || clean === "gemini-3.1-flash-lite") {
+    return "gemini-3.5-flash-lite";
+  }
+  if (clean === "gemini-4-hydrogen") {
+    return "gemini-4-hydrogen";
+  }
+  // Never route to paid-only models (neon/carbon/argon) — keep runs on free tier
+  return "gemini-4-hydrogen";
+}
+
 export async function runWithModelFallback<T>(
   settings: Partial<EngineSettings>,
   fn: (modelName: string, ai: GoogleGenAI) => Promise<T>
 ): Promise<{ result: T; modelUsed: string; keyLabel: string }> {
-  const primary =
+  const primary = normalizeFreeTierModel(
     settings.geminiModel ||
-    (settings.translatorProvider === "gemini-fast"
-      ? "gemini-3.1-flash-lite"
-      : "gemini-4-hydrogen");
+      (settings.translatorProvider === "gemini-fast"
+        ? "gemini-3.5-flash-lite"
+        : "gemini-4-hydrogen")
+  );
   const candidates =
     settings.autoSwitchModel !== false
       ? Array.from(
-          new Set([primary, "gemini-4-hydrogen", "gemini-3.1-flash-lite"])
+          new Set([primary, "gemini-4-hydrogen", "gemini-3.5-flash-lite"])
         )
       : [primary];
 
@@ -384,6 +398,113 @@ const TRANSLATION_MODE_GUIDE: Record<string, string> = {
     "Adapt the lines into crisp narrative storytelling style suitable for video recap dubbing.",
 };
 
+function normalizeGoogleTranslateCode(targetLanguage: string): string {
+  const code = (targetLanguage || "km").trim().toLowerCase();
+  if (code === "zh" || code.startsWith("chinese")) return "zh-CN";
+  if (code.startsWith("khmer")) return "km";
+  if (code.startsWith("english")) return "en";
+  if (code.startsWith("thai")) return "th";
+  if (code.startsWith("viet")) return "vi";
+  if (code.startsWith("japan")) return "ja";
+  if (code.startsWith("kor")) return "ko";
+  return code;
+}
+
+function detectSourceLangCode(text: string): string {
+  if (/[\u1780-\u17FF]/.test(text)) return "km";
+  if (/[\u0E00-\u0E7F]/.test(text)) return "th";
+  if (/[\u3040-\u30FF]/.test(text)) return "ja";
+  if (/[\uAC00-\uD7AF]/.test(text)) return "ko";
+  if (/[\u4E00-\u9FFF]/.test(text)) return "zh-CN";
+  return "en";
+}
+
+export async function translateTextFreeGoogle(
+  text: string,
+  targetLanguage: string
+): Promise<string> {
+  const clean = text.trim();
+  if (!clean) return "";
+  const tl = normalizeGoogleTranslateCode(targetLanguage);
+
+  // Attempt 1: Public Google Translate endpoint
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+      tl
+    )}&dt=t&q=${encodeURIComponent(clean)}`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as unknown[];
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const joined = (data[0] as unknown[])
+          .map((part) =>
+            Array.isArray(part) && typeof part[0] === "string" ? part[0] : ""
+          )
+          .join("")
+          .trim();
+        if (joined) return joined;
+      }
+    }
+  } catch {
+    // Fall through to MyMemory free endpoint
+  }
+
+  // Attempt 2: MyMemory Free Translation API (no key required)
+  const sl = detectSourceLangCode(clean);
+  if (sl === tl) return clean;
+  const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+    clean.slice(0, 480)
+  )}&langpair=${encodeURIComponent(`${sl}|${tl}`)}`;
+  const mmRes = await fetch(mmUrl, {
+    headers: { "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!mmRes.ok) {
+    throw new Error(`Free translator returned HTTP ${mmRes.status}`);
+  }
+  const mmData = (await mmRes.json()) as {
+    responseData?: { translatedText?: string };
+  };
+  const translated = mmData?.responseData?.translatedText?.trim();
+  return translated || clean;
+}
+
+async function translateSegmentsFreeFallback(
+  segments: SubtitleSegment[],
+  targetLanguage: string
+): Promise<{ segments: SubtitleSegment[]; modelUsed: string }> {
+  const updated: SubtitleSegment[] = [];
+  // Batch in small newline-delimited chunks with unique delimiter to keep requests fast & free
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < segments.length; i += BATCH_SIZE) {
+    const batch = segments.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (seg) => {
+        try {
+          const translated = await translateTextFreeGoogle(
+            seg.originalText,
+            targetLanguage
+          );
+          return {
+            ...seg,
+            translatedText: translated || seg.translatedText || seg.originalText,
+          };
+        } catch {
+          return {
+            ...seg,
+            translatedText: seg.translatedText || seg.originalText,
+          };
+        }
+      })
+    );
+    updated.push(...results);
+  }
+  return { segments: updated, modelUsed: "free-translate" };
+}
+
 export async function translateSubtitleSegments(params: {
   segments: SubtitleSegment[];
   targetLanguage: string;
@@ -405,54 +526,64 @@ export async function translateSubtitleSegments(params: {
     text: s.originalText,
   }));
 
-  const { result, modelUsed } = await runWithModelFallback(
-    params.settings,
-    (model, ai) =>
-      ai.models.generateContent({
-        model,
-        contents: `Translate every dialogue segment below into ${targetLabel}.
+  try {
+    const { result, modelUsed } = await runWithModelFallback(
+      params.settings,
+      (model, ai) =>
+        ai.models.generateContent({
+          model,
+          contents: `Translate every dialogue segment below into ${targetLabel}.
 Mode: ${modeGuide} ${rushRule}
 Preserve character names, emotional tone, speaker context, and return an entry for EVERY id.
 
 Segments JSON:
 ${JSON.stringify(compactInput)}`,
-        config: {
-          systemInstruction:
-            "You are a master dubbing & subtitle translator specializing in Khmer (ភាសាខ្មែរ) and multilingual cinema dialogue.",
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              translations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    translatedText: { type: Type.STRING },
+          config: {
+            systemInstruction:
+              "You are a master dubbing & subtitle translator specializing in Khmer (ភាសាខ្មែរ) and multilingual cinema dialogue.",
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                translations: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      translatedText: { type: Type.STRING },
+                    },
+                    required: ["id", "translatedText"],
                   },
-                  required: ["id", "translatedText"],
                 },
               },
+              required: ["translations"],
             },
-            required: ["translations"],
           },
-        },
-      })
-  );
+        })
+    );
 
-  const parsed = parseJsonSafe<{
-    translations: Array<{ id: string; translatedText: string }>;
-  }>(result.text, { translations: [] });
+    const parsed = parseJsonSafe<{
+      translations: Array<{ id: string; translatedText: string }>;
+    }>(result.text, { translations: [] });
 
-  const map = new Map(parsed.translations.map((t) => [t.id, t.translatedText]));
-  const updated = params.segments.map((seg) => ({
-    ...seg,
-    translatedText: map.get(seg.id)?.trim() || seg.translatedText || seg.originalText,
-  }));
+    const map = new Map(parsed.translations.map((t) => [t.id, t.translatedText]));
+    if (map.size === 0 && params.segments.length > 0) {
+      return translateSegmentsFreeFallback(params.segments, params.targetLanguage);
+    }
 
-  return { segments: updated, modelUsed };
+    const updated = params.segments.map((seg) => ({
+      ...seg,
+      translatedText:
+        map.get(seg.id)?.trim() || seg.translatedText || seg.originalText,
+    }));
+
+    return { segments: updated, modelUsed };
+  } catch {
+    // Seamless 100% Free fallback when Gemini free tier is rate-limited or key is unavailable
+    return translateSegmentsFreeFallback(params.segments, params.targetLanguage);
+  }
 }
 
 export async function generateSpeechWavBuffer(params: {

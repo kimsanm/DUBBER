@@ -104,7 +104,11 @@ export function AiStudioView({
   const [voiceInputText, setVoiceInputText] = useState(
     "សួស្តីអ្នកទាំងអស់គ្នា ថ្ងៃនេះយើងនឹងមកតាមដានដំណើររឿងដ៏ជក់ចិត្តមួយ។"
   );
-  const [selectedVoice, setSelectedVoice] = useState("Kore");
+  // Quick AI Voice (Text-to-Speech + Timing Sync) synchronized with EngineSettings
+  const ttsProvider: "gemini" | "free" = settings.ttsProvider || "free";
+  const [selectedVoice, setSelectedVoice] = useState(
+    ttsProvider === "free" ? "km-KH-SreymomNeural" : "Kore"
+  );
   const [voiceEmotion, setVoiceEmotion] = useState(
     "Clear, expressive Khmer narrator voice"
   );
@@ -116,8 +120,6 @@ export function AiStudioView({
   // Subtitle saving indicator
   const [subSaved, setSubSaved] = useState(false);
 
-  // Quick AI Voice (Text-to-Speech + Timing Sync) synchronized with EngineSettings
-  const ttsProvider: "gemini" | "free" = settings.ttsProvider || "gemini";
   const aiTimingSync: "auto" | "match_subtitle" | "manual" =
     settings.timingSync || "auto";
   const [aiVoiceSelect, setAiVoiceSelect] = useState<string>("auto");

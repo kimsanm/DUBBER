@@ -16,6 +16,7 @@ import {
   testSingleKeySlot,
   transcribeAudioFile,
   translateSubtitleSegments,
+  translateTextFreeGoogle,
 } from "./server/aiService.ts";
 import { generateFreeSpeechWavBuffer } from "./server/freeTtsService.ts";
 import {
@@ -861,14 +862,18 @@ async function startServer() {
       }
       checkCancel();
 
-      // Step 4: Generate Khmer TTS Voice per speaker
+      // Step 4: Generate Khmer TTS Voice per speaker (Free AI Voice default + auto-fallback)
+      let activeTtsProvider: "gemini" | "free" =
+        settings.ttsProvider === "gemini" ? "gemini" : "free";
       project.status = "Generating Voice";
       project.progress = 64;
       project.errorMessage = undefined;
       saveProjectSettings(project);
       appendProjectLog(
         project.folderName,
-        "Step 4: Synthesizing dubbed voiceover via Gemini TTS..."
+        `Step 4: Synthesizing dubbed voiceover via ${
+          activeTtsProvider === "free" ? "AI Voice (Free)" : "Gemini TTS (Free fallback ready)"
+        }...`
       );
 
       const tempClipsDir = path.join(dir, "_clips");
@@ -901,27 +906,44 @@ async function startServer() {
           const clonedModel = voiceName.startsWith("clone:")
             ? getVoiceCloneModel(voiceName.slice("clone:".length))
             : null;
-          const wavBuf = clonedModel
-            ? (
-                await synthesizeWithClonedVoiceModel({
-                  model: clonedModel,
-                  text: segText,
-                  ttsProvider: settings.ttsProvider === "free" ? "free" : "gemini",
-                  speed: settings.speakingSpeed || 1.0,
-                })
-              ).wavBuffer
-            : settings.ttsProvider === "free"
-              ? await generateFreeSpeechWavBuffer({
-                  text: segText,
-                  voiceName,
-                  targetLanguage: project.targetLanguage,
-                  gender: settings.ttsVoiceGender,
-                })
-              : await generateSpeechWavBuffer({
-                  text: segText,
-                  voiceName,
-                  style: "Natural expressive movie dubbing voice",
-                });
+          let wavBuf: Buffer;
+          if (clonedModel) {
+            wavBuf = (
+              await synthesizeWithClonedVoiceModel({
+                model: clonedModel,
+                text: segText,
+                ttsProvider: activeTtsProvider,
+                speed: settings.speakingSpeed || 1.0,
+              })
+            ).wavBuffer;
+          } else if (activeTtsProvider === "free") {
+            wavBuf = await generateFreeSpeechWavBuffer({
+              text: segText,
+              voiceName,
+              targetLanguage: project.targetLanguage,
+              gender: settings.ttsVoiceGender,
+            });
+          } else {
+            try {
+              wavBuf = await generateSpeechWavBuffer({
+                text: segText,
+                voiceName,
+                style: "Natural expressive movie dubbing voice",
+              });
+            } catch {
+              activeTtsProvider = "free";
+              appendProjectLog(
+                project.folderName,
+                "Gemini TTS rate limit/quota reached — automatically switched to AI Voice (Free) for remaining segments."
+              );
+              wavBuf = await generateFreeSpeechWavBuffer({
+                text: segText,
+                voiceName,
+                targetLanguage: project.targetLanguage,
+                gender: settings.ttsVoiceGender,
+              });
+            }
+          }
           fs.writeFileSync(clipPath, wavBuf);
           fs.writeFileSync(
             path.join(
@@ -932,7 +954,7 @@ async function startServer() {
           );
           if (i < project.segments.length - 1) {
             await new Promise((r) =>
-              setTimeout(r, settings.ttsProvider === "free" ? 40 : 250)
+              setTimeout(r, activeTtsProvider === "free" ? 40 : 250)
             );
           }
         }
@@ -1158,11 +1180,11 @@ async function startServer() {
     try {
       const {
         text,
-        voiceName = "Kore",
+        voiceName = "km-KH-SreymomNeural",
         style = "Clear, expressive Khmer narrator voice",
         speed = 1.0,
         format = "wav",
-        ttsProvider = "gemini",
+        ttsProvider = "free",
         targetLanguage = "km",
       } = req.body as {
         text: string;
@@ -1177,22 +1199,33 @@ async function startServer() {
       const clonedModel = voiceName.startsWith("clone:")
         ? getVoiceCloneModel(voiceName.slice("clone:".length))
         : null;
-      let wavBuffer = clonedModel
-        ? (
-            await synthesizeWithClonedVoiceModel({
-              model: clonedModel,
-              text,
-              ttsProvider,
-              speed,
-            })
-          ).wavBuffer
-        : ttsProvider === "free"
-          ? await generateFreeSpeechWavBuffer({
-              text,
-              voiceName,
-              targetLanguage,
-            })
-          : await generateSpeechWavBuffer({ text, voiceName, style });
+      let wavBuffer: Buffer;
+      if (clonedModel) {
+        wavBuffer = (
+          await synthesizeWithClonedVoiceModel({
+            model: clonedModel,
+            text,
+            ttsProvider,
+            speed,
+          })
+        ).wavBuffer;
+      } else if (ttsProvider !== "gemini") {
+        wavBuffer = await generateFreeSpeechWavBuffer({
+          text,
+          voiceName,
+          targetLanguage,
+        });
+      } else {
+        try {
+          wavBuffer = await generateSpeechWavBuffer({ text, voiceName, style });
+        } catch {
+          wavBuffer = await generateFreeSpeechWavBuffer({
+            text,
+            voiceName,
+            targetLanguage,
+          });
+        }
+      }
       if (!clonedModel && Math.abs((speed || 1.0) - 1.0) > 0.02) {
         const tmpIn = path.join(TEMP_UPLOADS, `tts_in_${Date.now()}.wav`);
         const tmpOut = path.join(TEMP_UPLOADS, `tts_out_${Date.now()}.wav`);
@@ -1285,8 +1318,10 @@ async function startServer() {
       overrideVoiceName,
       ttsVoiceGender = "auto",
       onlyTranslated = false,
-      ttsProvider = "gemini",
+      ttsProvider = "free",
     } = params;
+    let activeProvider: "gemini" | "free" =
+      ttsProvider === "gemini" ? "gemini" : "free";
 
     if (project.segments.length === 0) {
       throw Object.assign(new Error("No dialogue segments available."), {
@@ -1329,7 +1364,7 @@ async function startServer() {
     saveProjectSettings(project);
     appendProjectLog(
       project.folderName,
-      `Synthesizing AI Voice [${ttsProvider === "free" ? "FREE" : "Gemini"}] (${speakableSegments.length} segments, timingSync=${timingSync}, speed=${speakingSpeed}x)...`
+      `Synthesizing AI Voice [${activeProvider === "free" ? "FREE" : "Gemini"}] (${speakableSegments.length} segments, timingSync=${timingSync}, speed=${speakingSpeed}x)...`
     );
 
     const timedClips: Array<{
@@ -1356,27 +1391,44 @@ async function startServer() {
       const clonedModel = voiceName.startsWith("clone:")
         ? getVoiceCloneModel(voiceName.slice("clone:".length))
         : null;
-      const wavBuf = clonedModel
-        ? (
-            await synthesizeWithClonedVoiceModel({
-              model: clonedModel,
-              text: spokenText,
-              ttsProvider,
-              speed: speakingSpeed,
-            })
-          ).wavBuffer
-        : ttsProvider === "free"
-          ? await generateFreeSpeechWavBuffer({
-              text: spokenText,
-              voiceName,
-              targetLanguage: project.targetLanguage,
-              gender: ttsVoiceGender,
-            })
-          : await generateSpeechWavBuffer({
-              text: spokenText,
-              voiceName,
-              style: "Natural expressive movie dubbing voice",
-            });
+      let wavBuf: Buffer;
+      if (clonedModel) {
+        wavBuf = (
+          await synthesizeWithClonedVoiceModel({
+            model: clonedModel,
+            text: spokenText,
+            ttsProvider: activeProvider,
+            speed: speakingSpeed,
+          })
+        ).wavBuffer;
+      } else if (activeProvider === "free") {
+        wavBuf = await generateFreeSpeechWavBuffer({
+          text: spokenText,
+          voiceName,
+          targetLanguage: project.targetLanguage,
+          gender: ttsVoiceGender,
+        });
+      } else {
+        try {
+          wavBuf = await generateSpeechWavBuffer({
+            text: spokenText,
+            voiceName,
+            style: "Natural expressive movie dubbing voice",
+          });
+        } catch {
+          activeProvider = "free";
+          appendProjectLog(
+            project.folderName,
+            "Gemini TTS rate limit reached — automatically switched to AI Voice (Free) to finish dubbing."
+          );
+          wavBuf = await generateFreeSpeechWavBuffer({
+            text: spokenText,
+            voiceName,
+            targetLanguage: project.targetLanguage,
+            gender: ttsVoiceGender,
+          });
+        }
+      }
       const clipPath = path.join(tempClipsDir, `clip_${i}.wav`);
       fs.writeFileSync(clipPath, wavBuf);
       fs.writeFileSync(
@@ -1397,7 +1449,7 @@ async function startServer() {
 
       if (i < speakableSegments.length - 1) {
         await new Promise((r) =>
-          setTimeout(r, ttsProvider === "free" ? 40 : 200)
+          setTimeout(r, activeProvider === "free" ? 40 : 200)
         );
       }
     }
@@ -1428,7 +1480,7 @@ async function startServer() {
     saveProjectSettings(project);
     appendProjectLog(
       project.folderName,
-      `Generated timing-synced AI Voice track [${ttsProvider === "free" ? "FREE" : "Gemini"}] (${voiceWavName} + ${voiceMp3Name}) for ${timedClips.length} segments.`
+      `Generated timing-synced AI Voice track [${activeProvider === "free" ? "FREE" : "Gemini"}] (${voiceWavName} + ${voiceMp3Name}) for ${timedClips.length} segments.`
     );
     return { project, synthesizedCount: timedClips.length };
   }
@@ -1501,7 +1553,7 @@ async function startServer() {
         }
 
         const fmt = req.query.format === "mp3" ? "mp3" : "wav";
-        const reqProvider = req.query.ttsProvider === "free" ? "free" : "gemini";
+        const reqProvider = req.query.ttsProvider === "gemini" ? "gemini" : "free";
         const overrideVoice =
           typeof req.query.voiceName === "string" &&
           req.query.voiceName !== "auto"
@@ -1524,19 +1576,29 @@ async function startServer() {
 
         if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44 || overrideVoice) {
           const voiceName =
-            overrideVoice || project.speakerVoices[seg.speaker] || "Kore";
-          let wavBuf =
-            reqProvider === "free"
-              ? await generateFreeSpeechWavBuffer({
-                  text: spokenText,
-                  voiceName,
-                  targetLanguage: project.targetLanguage,
-                })
-              : await generateSpeechWavBuffer({
-                  text: spokenText,
-                  voiceName,
-                  style: "Natural expressive movie dubbing voice",
-                });
+            overrideVoice || project.speakerVoices[seg.speaker] || "km-KH-SreymomNeural";
+          let wavBuf: Buffer;
+          if (reqProvider !== "gemini") {
+            wavBuf = await generateFreeSpeechWavBuffer({
+              text: spokenText,
+              voiceName,
+              targetLanguage: project.targetLanguage,
+            });
+          } else {
+            try {
+              wavBuf = await generateSpeechWavBuffer({
+                text: spokenText,
+                voiceName,
+                style: "Natural expressive movie dubbing voice",
+              });
+            } catch {
+              wavBuf = await generateFreeSpeechWavBuffer({
+                text: spokenText,
+                voiceName,
+                targetLanguage: project.targetLanguage,
+              });
+            }
+          }
           if (Math.abs(safeSpeed - 1.0) > 0.02) {
             const tmpIn = path.join(TEMP_UPLOADS, `seg_in_${Date.now()}.wav`);
             const tmpOut = path.join(TEMP_UPLOADS, `seg_out_${Date.now()}.wav`);
@@ -1578,7 +1640,7 @@ async function startServer() {
       overrideVoiceName,
       ttsVoiceGender = "auto",
       onlyTranslated = false,
-      ttsProvider = "gemini",
+      ttsProvider = "free",
     } = req.body as {
       projectId: string;
       speakingSpeed?: number;
@@ -1623,7 +1685,7 @@ async function startServer() {
       overrideVoiceName,
       ttsVoiceGender = "auto",
       onlyTranslated = true,
-      ttsProvider = "gemini",
+      ttsProvider = "free",
     } = req.body as {
       projectIds?: string[];
       speakingSpeed?: number;
@@ -1921,9 +1983,9 @@ async function startServer() {
       const {
         projectId,
         scriptText,
-        voiceName = "Kore",
+        voiceName = "km-KH-SreymomNeural",
         speakingSpeed = 1.0,
-        ttsProvider = "gemini",
+        ttsProvider = "free",
       } = req.body as {
         projectId: string;
         scriptText: string;
@@ -1934,18 +1996,28 @@ async function startServer() {
       const project = findProjectById(projectId);
       if (!project) return res.status(404).json({ error: "Project not found." });
 
-      const wavBuf =
-        ttsProvider === "free"
-          ? await generateFreeSpeechWavBuffer({
-              text: scriptText,
-              voiceName,
-              targetLanguage: project.targetLanguage,
-            })
-          : await generateSpeechWavBuffer({
-              text: scriptText,
-              voiceName,
-              style: "Engaging dramatic Khmer movie recap narrator",
-            });
+      let wavBuf: Buffer;
+      if (ttsProvider !== "gemini") {
+        wavBuf = await generateFreeSpeechWavBuffer({
+          text: scriptText,
+          voiceName,
+          targetLanguage: project.targetLanguage,
+        });
+      } else {
+        try {
+          wavBuf = await generateSpeechWavBuffer({
+            text: scriptText,
+            voiceName,
+            style: "Engaging dramatic Khmer movie recap narrator",
+          });
+        } catch {
+          wavBuf = await generateFreeSpeechWavBuffer({
+            text: scriptText,
+            voiceName,
+            targetLanguage: project.targetLanguage,
+          });
+        }
+      }
 
       const dir = getProjectDir(project.folderName);
       const voiceNameFile = "Khmer_Voice.wav";
@@ -1972,7 +2044,7 @@ async function startServer() {
     }
   });
 
-  // Standalone quick text translator
+  // Standalone quick text translator (Gemini free-tier with automatic Free Translate fallback)
   app.post("/api/translate-text", async (req, res) => {
     try {
       const { text, targetLanguage = "km", mode = "natural" } = req.body as {
@@ -1983,14 +2055,19 @@ async function startServer() {
       if (!text?.trim()) {
         return res.status(400).json({ error: "Input text is required." });
       }
-      const { result: resp } = await runWithModelFallback({}, (model, ai) =>
-        ai.models.generateContent({
-          model,
-          contents: `Translate the following text into ${targetLanguage} (${mode} style):\n\n${text}`,
-          config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-        })
-      );
-      res.json({ translatedText: (resp.text || "").trim() });
+      try {
+        const { result: resp } = await runWithModelFallback({}, (model, ai) =>
+          ai.models.generateContent({
+            model,
+            contents: `Translate the following text into ${targetLanguage} (${mode} style):\n\n${text}`,
+            config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+          })
+        );
+        res.json({ translatedText: (resp.text || "").trim() });
+      } catch {
+        const translatedText = await translateTextFreeGoogle(text, targetLanguage);
+        res.json({ translatedText, provider: "free-translate" });
+      }
     } catch (err) {
       const { status, message } = formatError(err);
       res.status(status).json({ error: message });
@@ -2098,7 +2175,7 @@ async function startServer() {
       }
       const {
         text,
-        ttsProvider = "gemini",
+        ttsProvider = "free",
         similarity,
         stability,
         pitchShiftSemitones,

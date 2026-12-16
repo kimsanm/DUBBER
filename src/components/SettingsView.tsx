@@ -263,7 +263,7 @@ export function SettingsView({
             overrideVoiceName: batchVoiceSelect,
             ttsVoiceGender: settings.ttsVoiceGender,
             onlyTranslated: batchOnlyTranslated,
-            ttsProvider: settings.ttsProvider || "gemini",
+            ttsProvider: settings.ttsProvider || "free",
           }),
         });
 
@@ -737,9 +737,11 @@ export function SettingsView({
                 onChange={(e) => update("geminiModel", e.target.value)}
                 className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
               >
-                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Balanced)</option>
-                <option value="gemini-3.1-flash-lite">
-                  gemini-3.1-flash-lite (Fast)
+                <option value="gemini-4-hydrogen">
+                  gemini-4-hydrogen (Free · Balanced)
+                </option>
+                <option value="gemini-3.5-flash-lite">
+                  gemini-3.5-flash-lite (Free · Fast)
                 </option>
               </select>
             </div>
@@ -848,7 +850,7 @@ export function SettingsView({
                 TTS Voice Engine
               </label>
               <select
-                value={settings.ttsProvider || "gemini"}
+                value={settings.ttsProvider || "free"}
                 onChange={(e) => {
                   const nextProv = e.target.value as "gemini" | "free";
                   update("ttsProvider", nextProv);
@@ -856,8 +858,8 @@ export function SettingsView({
                 }}
                 className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
               >
-                <option value="gemini">Gemini 3.8 Flash Lite TTS</option>
-                <option value="free">AI Voice (Free · Neural TTS, No API Key)</option>
+                <option value="free">AI Voice (Free · Neural TTS, Unlimited)</option>
+                <option value="gemini">Gemini 3.8 Flash Lite TTS (Free fallback)</option>
               </select>
             </div>
 
@@ -1187,12 +1189,12 @@ export function SettingsView({
             <label className="block text-xs text-slate-400 mb-1">
               {uiLang === "km"
                 ? `សំឡេង AI (${
-                    (settings.ttsProvider || "gemini") === "free"
+                    (settings.ttsProvider || "free") === "free"
                       ? "AI Voice Free"
                       : "Gemini TTS"
                   })`
                 : `Voice Character (${
-                    (settings.ttsProvider || "gemini") === "free"
+                    (settings.ttsProvider || "free") === "free"
                       ? "AI Voice Free"
                       : "Gemini TTS"
                   })`}
@@ -1206,7 +1208,7 @@ export function SettingsView({
               <option value="auto">
                 Auto ({settings.ttsVoiceGender})
               </option>
-              {((settings.ttsProvider || "gemini") === "free"
+              {((settings.ttsProvider || "free") === "free"
                 ? FREE_VOICE_CATALOG
                 : VOICE_CATALOG
               ).map((v) => (
@@ -1493,7 +1495,7 @@ export function SettingsView({
           <div className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5">
             <p className="text-slate-400">Active Khmer TTS Engine</p>
             <p className="mt-1 font-semibold text-cyan-200">
-              {(settings.ttsProvider || "gemini") === "free"
+              {(settings.ttsProvider || "free") === "free"
                 ? "AI Voice (Free · Neural & Standard TTS)"
                 : "Gemini 3.8 Flash Lite TTS"}
             </p>
