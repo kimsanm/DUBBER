@@ -62,8 +62,12 @@ export interface SubtitleStyle {
   fontName: string;
   fontSize: number;
   fontColor: string;
+  outlineColor?: string;
   outlineSize: number;
   shadowSize: number;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  bold?: boolean;
   position: "bottom" | "middle" | "top";
   alignment: "center" | "left" | "right";
 }

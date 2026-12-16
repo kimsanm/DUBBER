@@ -99,11 +99,15 @@ const cancelledProjects = new Set<string>();
 
 function defaultSubtitleStyle(): SubtitleStyle {
   return {
-    fontName: "DejaVu Sans",
-    fontSize: 22,
+    fontName: "Noto Sans Khmer",
+    fontSize: 24,
     fontColor: "#FFFFFF",
+    outlineColor: "#000000",
     outlineSize: 2,
     shadowSize: 1,
+    backgroundColor: "#000000",
+    backgroundOpacity: 0.65,
+    bold: false,
     position: "bottom",
     alignment: "center",
   };

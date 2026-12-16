@@ -582,14 +582,38 @@ export function buildAssContent(
   useTranslated: boolean | SubtitleTrackMode = true,
   options: SubtitleBuildOptions = {}
 ): string {
-  const toAssColor = (hex: string) => {
-    const clean = hex.replace("#", "");
-    if (clean.length !== 6) return "&H00FFFFFF";
-    const r = clean.slice(0, 2);
-    const g = clean.slice(2, 4);
-    const b = clean.slice(4, 6);
-    return `&H00${b}${g}${r}`.toUpperCase();
+  const toAssColor = (hex: string, opacity = 1): string => {
+    const clean = (hex || "#FFFFFF").replace("#", "").trim();
+    const safeHex = /^[0-9a-fA-F]{6}$/.test(clean) ? clean : "FFFFFF";
+    const clampedOpacity = Math.min(1, Math.max(0, Number.isFinite(opacity) ? opacity : 1));
+    // ASS alpha byte is inverted transparency: 00 = fully opaque, FF = fully transparent
+    const alphaByte = Math.round((1 - clampedOpacity) * 255)
+      .toString(16)
+      .padStart(2, "0");
+    const r = safeHex.slice(0, 2);
+    const g = safeHex.slice(2, 4);
+    const b = safeHex.slice(4, 6);
+    return `&H${alphaByte}${b}${g}${r}`.toUpperCase();
   };
+
+  const safeFontName =
+    (style.fontName || "Noto Sans Khmer")
+      .replace(/[,;\r\n]/g, "")
+      .trim() || "Noto Sans Khmer";
+  const safeFontSize = Math.min(72, Math.max(12, Math.round(Number(style.fontSize) || 24)));
+  const safeOutlineSize = Math.min(10, Math.max(0, Number(style.outlineSize ?? 2)));
+  const safeShadowSize = Math.min(8, Math.max(0, Number(style.shadowSize ?? 1)));
+  const safeBgOpacity = Math.min(
+    1,
+    Math.max(0, Number.isFinite(style.backgroundOpacity) ? Number(style.backgroundOpacity) : 0)
+  );
+  const boldFlag = style.bold ? -1 : 0;
+
+  const primaryAss = toAssColor(style.fontColor || "#FFFFFF", 1);
+  const outlineAss = toAssColor(style.outlineColor || "#000000", 1);
+  const shadowAss = toAssColor("#000000", 0.55);
+  const boxBgAss = toAssColor(style.backgroundColor || "#000000", safeBgOpacity);
+
   const alignmentCode =
     style.position === "top"
       ? style.alignment === "left"
@@ -622,14 +646,44 @@ export function buildAssContent(
   };
 
   const track = options.track ?? useTranslated;
-  const lines = segments.map((seg) => {
+  const hasBackgroundBox = safeBgOpacity > 0.01;
+  const useDualLayerBox = hasBackgroundBox && safeOutlineSize > 0;
+
+  const stylesBlock: string[] = [];
+  if (useDualLayerBox) {
+    // Layer 0 draws the translucent opaque box behind the text without painting glyphs twice;
+    // Layer 1 draws the crisp outlined foreground subtitle text on top.
+    stylesBlock.push(
+      `Style: BoxBg,${safeFontName},${safeFontSize},&HFF000000,&HFF000000,${boxBgAss},&HFF000000,${boldFlag},0,0,0,100,100,0,0,3,8,0,${alignmentCode},24,24,28,1`
+    );
+    stylesBlock.push(
+      `Style: Default,${safeFontName},${safeFontSize},${primaryAss},&H000000FF,${outlineAss},${shadowAss},${boldFlag},0,0,0,100,100,0,0,1,${safeOutlineSize},${safeShadowSize},${alignmentCode},24,24,28,1`
+    );
+  } else if (hasBackgroundBox) {
+    // BorderStyle=3 renders a single-layer opaque/translucent box using OutlineColour
+    stylesBlock.push(
+      `Style: Default,${safeFontName},${safeFontSize},${primaryAss},&H000000FF,${boxBgAss},&HFF000000,${boldFlag},0,0,0,100,100,0,0,3,8,0,${alignmentCode},24,24,28,1`
+    );
+  } else {
+    stylesBlock.push(
+      `Style: Default,${safeFontName},${safeFontSize},${primaryAss},&H000000FF,${outlineAss},${shadowAss},${boldFlag},0,0,0,100,100,0,0,1,${safeOutlineSize},${safeShadowSize},${alignmentCode},24,24,28,1`
+    );
+  }
+
+  const lines: string[] = [];
+  for (const seg of segments) {
     const text = resolveSegmentText(seg, track, Boolean(options.includeSpeakers))
       .replace(/\r?\n/g, "\\N")
       .trim();
-    return `Dialogue: 0,${toAssTime(seg.startSec)},${toAssTime(
-      seg.endSec
-    )},Default,,0,0,0,,${text}`;
-  });
+    const start = toAssTime(seg.startSec);
+    const end = toAssTime(seg.endSec);
+    if (useDualLayerBox) {
+      lines.push(`Dialogue: 0,${start},${end},BoxBg,,0,0,0,,${text}`);
+      lines.push(`Dialogue: 1,${start},${end},Default,,0,0,0,,${text}`);
+    } else {
+      lines.push(`Dialogue: 0,${start},${end},Default,,0,0,0,,${text}`);
+    }
+  }
 
   return `[Script Info]
 ScriptType: v4.00+
@@ -638,11 +692,7 @@ PlayResY: 720
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,${style.fontName || "DejaVu Sans"},${style.fontSize || 24},${toAssColor(
-    style.fontColor || "#FFFFFF"
-  )},&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${
-    style.outlineSize ?? 2
-  },${style.shadowSize ?? 1},${alignmentCode},24,24,28,1
+${stylesBlock.join("\n")}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

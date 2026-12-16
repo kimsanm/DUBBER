@@ -45,6 +45,7 @@ import {
 import { AudioWaveformTimeline } from "./AudioWaveformTimeline";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 import { SubtitleExportDropdown } from "./SubtitleExportDropdown";
+import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import { VoiceCloningTab } from "./VoiceCloningTab";
 
 interface AiStudioViewProps {
@@ -2000,118 +2001,21 @@ export function AiStudioView({
             </div>
 
             {activeProject && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    Font Size
-                  </label>
-                  <input
-                    type="number"
-                    min={12}
-                    max={48}
-                    value={activeProject.subtitleStyle.fontSize}
-                    onChange={(e) => {
-                      const nextStyle: SubtitleStyle = {
-                        ...activeProject.subtitleStyle,
-                        fontSize: Number(e.target.value) || 22,
-                      };
-                      onUpdateProject({
-                        ...activeProject,
-                        subtitleStyle: nextStyle,
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 font-mono-num text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    Color
-                  </label>
-                  <input
-                    type="color"
-                    value={activeProject.subtitleStyle.fontColor}
-                    onChange={(e) => {
-                      const nextStyle: SubtitleStyle = {
-                        ...activeProject.subtitleStyle,
-                        fontColor: e.target.value,
-                      };
-                      onUpdateProject({
-                        ...activeProject,
-                        subtitleStyle: nextStyle,
-                      });
-                    }}
-                    className="h-8 w-full rounded-lg border border-[#243B61] bg-[#15243D] p-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    Outline
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={activeProject.subtitleStyle.outlineSize}
-                    onChange={(e) => {
-                      const nextStyle: SubtitleStyle = {
-                        ...activeProject.subtitleStyle,
-                        outlineSize: Number(e.target.value) || 0,
-                      };
-                      onUpdateProject({
-                        ...activeProject,
-                        subtitleStyle: nextStyle,
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 font-mono-num text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    Position
-                  </label>
-                  <select
-                    value={activeProject.subtitleStyle.position}
-                    onChange={(e) => {
-                      const nextStyle: SubtitleStyle = {
-                        ...activeProject.subtitleStyle,
-                        position: e.target.value as SubtitleStyle["position"],
-                      };
-                      onUpdateProject({
-                        ...activeProject,
-                        subtitleStyle: nextStyle,
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 text-xs text-white"
-                  >
-                    <option value="bottom">Bottom</option>
-                    <option value="middle">Middle</option>
-                    <option value="top">Top</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    Alignment
-                  </label>
-                  <select
-                    value={activeProject.subtitleStyle.alignment}
-                    onChange={(e) => {
-                      const nextStyle: SubtitleStyle = {
-                        ...activeProject.subtitleStyle,
-                        alignment: e.target.value as SubtitleStyle["alignment"],
-                      };
-                      onUpdateProject({
-                        ...activeProject,
-                        subtitleStyle: nextStyle,
-                      });
-                    }}
-                    className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 text-xs text-white"
-                  >
-                    <option value="center">Center</option>
-                    <option value="left">Left</option>
-                    <option value="right">Right</option>
-                  </select>
-                </div>
-              </div>
+              <SubtitleStylePanel
+                style={activeProject.subtitleStyle}
+                uiLang={uiLang}
+                sampleText={
+                  activeProject.segments[0]?.translatedText ||
+                  activeProject.segments[0]?.originalText
+                }
+                aspectRatio={activeProject.renderOptions.aspectRatio}
+                onChange={(nextStyle) =>
+                  onUpdateProject({
+                    ...activeProject,
+                    subtitleStyle: nextStyle,
+                  })
+                }
+              />
             )}
           </div>
 
@@ -2252,223 +2156,254 @@ export function AiStudioView({
               Select a project first.
             </p>
           ) : (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Output Resolution
-                  </label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {(["original", "480p", "720p", "1080p"] as const).map(
-                      (res) => (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Output Resolution
+                    </label>
+                    <div className="grid grid-cols-4 gap-2">
+                      {(["original", "480p", "720p", "1080p"] as const).map(
+                        (res) => (
+                          <button
+                            key={res}
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject({
+                                ...activeProject,
+                                renderOptions: {
+                                  ...activeProject.renderOptions,
+                                  resolution: res,
+                                },
+                              })
+                            }
+                            className={`rounded-xl py-2 font-mono-num text-xs font-semibold border ${
+                              activeProject.renderOptions.resolution === res
+                                ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                                : "border-[#243B61] bg-[#15243D] text-slate-300"
+                            }`}
+                          >
+                            {res}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Aspect Ratio
+                    </label>
+                    <div className="grid grid-cols-4 gap-2">
+                      {(["original", "16:9", "9:16", "1:1"] as const).map((ar) => (
                         <button
-                          key={res}
+                          key={ar}
                           type="button"
                           onClick={() =>
                             onUpdateProject({
                               ...activeProject,
                               renderOptions: {
                                 ...activeProject.renderOptions,
-                                resolution: res,
+                                aspectRatio: ar,
                               },
                             })
                           }
                           className={`rounded-xl py-2 font-mono-num text-xs font-semibold border ${
-                            activeProject.renderOptions.resolution === res
+                            activeProject.renderOptions.aspectRatio === ar
                               ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
                               : "border-[#243B61] bg-[#15243D] text-slate-300"
                           }`}
                         >
-                          {res}
+                          {ar}
                         </button>
-                      )
-                    )}
+                      ))}
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Aspect Ratio
-                  </label>
-                  <div className="grid grid-cols-4 gap-2">
-                    {(["original", "16:9", "9:16", "1:1"] as const).map((ar) => (
-                      <button
-                        key={ar}
-                        type="button"
-                        onClick={() =>
-                          onUpdateProject({
-                            ...activeProject,
-                            renderOptions: {
-                              ...activeProject.renderOptions,
-                              aspectRatio: ar,
-                            },
-                          })
-                        }
-                        className={`rounded-xl py-2 font-mono-num text-xs font-semibold border ${
-                          activeProject.renderOptions.aspectRatio === ar
-                            ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
-                            : "border-[#243B61] bg-[#15243D] text-slate-300"
-                        }`}
-                      >
-                        {ar}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1.5">
-                    Audio Mix Mode
-                  </label>
-                  <select
-                    value={activeProject.renderOptions.audioMode}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        ...activeProject,
-                        renderOptions: {
-                          ...activeProject.renderOptions,
-                          audioMode: e.target.value as RenderOptions["audioMode"],
-                        },
-                      })
-                    }
-                    className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2.5 text-xs text-white"
-                  >
-                    <option value="replace">Replace Original Voice</option>
-                    <option value="mix">Mix Dubbed Voice + Original Music</option>
-                    <option value="keep_original">Keep Original Audio Only</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <div className="flex justify-between text-xs text-slate-300 mb-1">
-                    <span>Dubbed Voice Volume</span>
-                    <span className="font-mono-num text-cyan-300">
-                      {Math.round(activeProject.renderOptions.voiceVolume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    value={activeProject.renderOptions.voiceVolume}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        ...activeProject,
-                        renderOptions: {
-                          ...activeProject.renderOptions,
-                          voiceVolume: Number(e.target.value),
-                        },
-                      })
-                    }
-                    className="w-full accent-cyan-400"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs text-slate-300 mb-1">
-                    <span>Original Background Music Volume</span>
-                    <span className="font-mono-num text-cyan-300">
-                      {Math.round(activeProject.renderOptions.musicVolume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.5}
-                    step={0.05}
-                    value={activeProject.renderOptions.musicVolume}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        ...activeProject,
-                        renderOptions: {
-                          ...activeProject.renderOptions,
-                          musicVolume: Number(e.target.value),
-                        },
-                      })
-                    }
-                    className="w-full accent-cyan-400"
-                  />
-                </div>
-
-                <label className="flex items-center gap-2.5 text-xs font-medium text-slate-200 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={activeProject.renderOptions.burnSubtitles}
-                    onChange={(e) =>
-                      onUpdateProject({
-                        ...activeProject,
-                        renderOptions: {
-                          ...activeProject.renderOptions,
-                          burnSubtitles: e.target.checked,
-                        },
-                      })
-                    }
-                    className="h-4 w-4 rounded accent-cyan-400"
-                  />
-                  <span>Burn Styled Subtitles onto MP4 Video</span>
-                </label>
-
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() =>
-                    runApiStep(
-                      "render-final",
-                      "/api/render",
-                      {
-                        projectId: activeProject.id,
-                        renderOptions: activeProject.renderOptions,
-                        subtitleStyle: activeProject.subtitleStyle,
-                        gpuHardwareAcceleration:
-                          settings.gpuHardwareAcceleration,
-                        renderingProfile: settings.renderingProfile,
-                        mode: "dubbed",
-                      },
-                      "MP4 rendered & saved in KIKSMA_OUTPUT!"
-                    )
-                  }
-                  className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  {busyAction === "render-final" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Film className="h-4 w-4" />
-                  )}
-                  <span>
-                    {busyAction === "render-final"
-                      ? `Rendering (${activeProject.progress}%)...`
-                      : "Render Final MP4"}
-                  </span>
-                </button>
-
-                {(activeProject.files.dubbedVideo || activeProject.files.recapVideo) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const fname =
-                        activeProject.files.dubbedVideo ||
-                        activeProject.files.recapVideo;
-                      if (fname) {
-                        setDriveExportModal({
-                          project: activeProject,
-                          filename: fname,
-                        });
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5">
+                      Audio Mix Mode
+                    </label>
+                    <select
+                      value={activeProject.renderOptions.audioMode}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          ...activeProject,
+                          renderOptions: {
+                            ...activeProject.renderOptions,
+                            audioMode: e.target.value as RenderOptions["audioMode"],
+                          },
+                        })
                       }
-                    }}
-                    className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
-                  >
-                    <CloudUpload className="h-4 w-4" />
+                      className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2.5 text-xs text-white"
+                    >
+                      <option value="replace">Replace Original Voice</option>
+                      <option value="mix">Mix Dubbed Voice + Original Music</option>
+                      <option value="keep_original">Keep Original Audio Only</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex justify-between text-xs text-slate-300 mb-1">
+                      <span>Dubbed Voice Volume</span>
+                      <span className="font-mono-num text-cyan-300">
+                        {Math.round(activeProject.renderOptions.voiceVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={activeProject.renderOptions.voiceVolume}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          ...activeProject,
+                          renderOptions: {
+                            ...activeProject.renderOptions,
+                            voiceVolume: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-xs text-slate-300 mb-1">
+                      <span>Original Background Music Volume</span>
+                      <span className="font-mono-num text-cyan-300">
+                        {Math.round(activeProject.renderOptions.musicVolume * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={activeProject.renderOptions.musicVolume}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          ...activeProject,
+                          renderOptions: {
+                            ...activeProject.renderOptions,
+                            musicVolume: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-xs font-medium text-slate-200 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={activeProject.renderOptions.burnSubtitles}
+                      onChange={(e) =>
+                        onUpdateProject({
+                          ...activeProject,
+                          renderOptions: {
+                            ...activeProject.renderOptions,
+                            burnSubtitles: e.target.checked,
+                          },
+                        })
+                      }
+                      className="h-4 w-4 rounded accent-cyan-400"
+                    />
                     <span>
                       {uiLang === "km"
-                        ? "រក្សាទុកវីដេអូទៅ Google Drive"
-                        : "Save Rendered MP4 to Google Drive"}
+                        ? "ដុតបញ្ចូលអក្សររត់លើវីដេអូ MP4 (Burn-In Subtitles)"
+                        : "Burn Styled Subtitles onto MP4 Video"}
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      runApiStep(
+                        "render-final",
+                        "/api/render",
+                        {
+                          projectId: activeProject.id,
+                          renderOptions: activeProject.renderOptions,
+                          subtitleStyle: activeProject.subtitleStyle,
+                          gpuHardwareAcceleration:
+                            settings.gpuHardwareAcceleration,
+                          renderingProfile: settings.renderingProfile,
+                          mode: "dubbed",
+                        },
+                        "MP4 rendered & saved in KIKSMA_OUTPUT!"
+                      )
+                    }
+                    className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    {busyAction === "render-final" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Film className="h-4 w-4" />
+                    )}
+                    <span>
+                      {busyAction === "render-final"
+                        ? `Rendering (${activeProject.progress}%)...`
+                        : "Render Final MP4"}
                     </span>
                   </button>
-                )}
+
+                  {(activeProject.files.dubbedVideo || activeProject.files.recapVideo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fname =
+                          activeProject.files.dubbedVideo ||
+                          activeProject.files.recapVideo;
+                        if (fname) {
+                          setDriveExportModal({
+                            project: activeProject,
+                            filename: fname,
+                          });
+                        }
+                      }}
+                      className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
+                    >
+                      <CloudUpload className="h-4 w-4" />
+                      <span>
+                        {uiLang === "km"
+                          ? "រក្សាទុកវីដេអូទៅ Google Drive"
+                          : "Save Rendered MP4 to Google Drive"}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Dedicated Burn-In Subtitle Styling Customization Panel */}
+              {activeProject.renderOptions.burnSubtitles ? (
+                <SubtitleStylePanel
+                  style={activeProject.subtitleStyle}
+                  uiLang={uiLang}
+                  sampleText={
+                    activeProject.segments[0]?.translatedText ||
+                    activeProject.segments[0]?.originalText
+                  }
+                  aspectRatio={activeProject.renderOptions.aspectRatio}
+                  onChange={(nextStyle) =>
+                    onUpdateProject({
+                      ...activeProject,
+                      subtitleStyle: nextStyle,
+                    })
+                  }
+                />
+              ) : (
+                <div className="rounded-xl border border-[#1E3252] bg-[#091223] px-4 py-3 text-xs text-slate-400">
+                  {uiLang === "km"
+                    ? "បើក «ដុតបញ្ចូលអក្សររត់លើវីដេអូ MP4» ដើម្បីកំណត់ពុម្ពអក្សរ ទំហំ ពណ៌គែម និងប្រអប់ផ្ទៃខាងក្រោយ។"
+                    : 'Enable "Burn Styled Subtitles onto MP4 Video" above to customize font, size, outline color, and background box opacity.'}
+                </div>
+              )}
             </div>
           )}
         </div>
