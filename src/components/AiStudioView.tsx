@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AudioWaveform,
   BookOpen,
@@ -36,6 +36,7 @@ import {
   UiLang,
 } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
+import { AudioWaveformTimeline } from "./AudioWaveformTimeline";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 import { VoiceCloningTab } from "./VoiceCloningTab";
 
@@ -125,6 +126,11 @@ export function AiStudioView({
   );
   const [clonedModels, setClonedModels] = useState<ClonedVoiceModel[]>([]);
   const [loadingClonedModels, setLoadingClonedModels] = useState(false);
+
+  // Waveform timeline & video playback sync
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -491,14 +497,36 @@ export function AiStudioView({
     onUpdateProject({ ...activeProject, segments: nextList });
   }
 
-  function splitSegment(index: number) {
+  function handleTimelineSegmentsUpdate(
+    nextSegments: SubtitleSegment[],
+    notice?: string
+  ) {
+    if (!activeProject) return;
+    onUpdateProject({ ...activeProject, segments: nextSegments });
+    void persistProjectPatch({ segments: nextSegments });
+    if (notice) notifySuccess(notice);
+  }
+
+  function splitSegment(index: number, customSplitSec?: number) {
     if (!activeProject) return;
     const seg = activeProject.segments[index];
-    const mid = Number(((seg.startSec + seg.endSec) / 2).toFixed(2));
+    if (!seg) return;
+    const rawMid =
+      typeof customSplitSec === "number" &&
+      customSplitSec > seg.startSec + 0.15 &&
+      customSplitSec < seg.endSec - 0.15
+        ? customSplitSec
+        : (seg.startSec + seg.endSec) / 2;
+    const mid = Number(rawMid.toFixed(2));
+    const ratio =
+      seg.endSec > seg.startSec
+        ? Math.min(0.85, Math.max(0.15, (mid - seg.startSec) / (seg.endSec - seg.startSec)))
+        : 0.5;
+
     const origWords = seg.originalText.split(" ");
-    const halfOrig = Math.ceil(origWords.length / 2);
+    const halfOrig = Math.max(1, Math.round(origWords.length * ratio));
     const transWords = (seg.translatedText || "").split(" ");
-    const halfTrans = Math.ceil(transWords.length / 2);
+    const halfTrans = Math.max(1, Math.round(transWords.length * ratio));
 
     const first: SubtitleSegment = {
       ...seg,
@@ -521,6 +549,14 @@ export function AiStudioView({
       ...activeProject.segments.slice(index + 1),
     ];
     onUpdateProject({ ...activeProject, segments: nextList });
+    if (typeof customSplitSec === "number") {
+      void persistProjectPatch({ segments: nextList });
+      notifySuccess(
+        uiLang === "km"
+          ? `បានបំបែកផ្នែក #${index + 1} ត្រង់ចន្លោះស្ងាត់ (${mid.toFixed(2)}s)!`
+          : `Split segment #${index + 1} at silent interval (${mid.toFixed(2)}s).`
+      );
+    }
   }
 
   async function handleExportSubtitles(
@@ -691,9 +727,13 @@ export function AiStudioView({
 
               {activeVideoUrl ? (
                 <video
+                  ref={previewVideoRef}
                   key={activeVideoUrl}
                   src={activeVideoUrl}
                   controls
+                  onTimeUpdate={(e) =>
+                    setVideoTimeSec(e.currentTarget.currentTime)
+                  }
                   className="aspect-video w-full rounded-xl bg-black"
                 />
               ) : (
@@ -1134,7 +1174,12 @@ export function AiStudioView({
                 {activeProject.segments.map((seg, idx) => (
                   <div
                     key={seg.id}
-                    className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5 space-y-2"
+                    onClick={() => setSelectedSegmentId(seg.id)}
+                    className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                      selectedSegmentId === seg.id
+                        ? "border-cyan-400/60 bg-[#182B49]"
+                        : "border-[#1E3252] bg-[#15243D]"
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-mono-num text-cyan-300">
@@ -1199,6 +1244,36 @@ export function AiStudioView({
               </div>
             )}
           </div>
+
+          {/* Full-width Interactive Audio Waveform & Silence Inspector */}
+          {activeProject && (
+            <div className="lg:col-span-12">
+              <AudioWaveformTimeline
+                uiLang={uiLang}
+                project={activeProject}
+                segments={activeProject.segments}
+                selectedSegmentId={selectedSegmentId}
+                onSelectSegment={(seg) => {
+                  setSelectedSegmentId(seg.id);
+                  if (previewVideoRef.current) {
+                    previewVideoRef.current.currentTime = seg.startSec;
+                  }
+                }}
+                onUpdateSegments={handleTimelineSegmentsUpdate}
+                onSplitSegmentAtTime={(idx, splitSec) =>
+                  splitSegment(idx, splitSec)
+                }
+                externalCurrentTimeSec={videoTimeSec}
+                onSeekExternalMedia={(sec) => {
+                  setVideoTimeSec(sec);
+                  if (previewVideoRef.current) {
+                    previewVideoRef.current.currentTime = sec;
+                  }
+                }}
+                compact
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2018,6 +2093,21 @@ export function AiStudioView({
             )}
           </div>
 
+          {/* Interactive Audio Waveform & Silence Timeline */}
+          {activeProject && (
+            <AudioWaveformTimeline
+              uiLang={uiLang}
+              project={activeProject}
+              segments={activeProject.segments}
+              selectedSegmentId={selectedSegmentId}
+              onSelectSegment={(seg) => setSelectedSegmentId(seg.id)}
+              onUpdateSegments={handleTimelineSegmentsUpdate}
+              onSplitSegmentAtTime={(idx, splitSec) =>
+                splitSegment(idx, splitSec)
+              }
+            />
+          )}
+
           {/* Timeline Segment List */}
           {!activeProject || activeProject.segments.length === 0 ? (
             <div className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-12 text-center text-xs text-slate-400">
@@ -2028,7 +2118,12 @@ export function AiStudioView({
               {activeProject.segments.map((seg, idx) => (
                 <div
                   key={seg.id}
-                  className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-4 space-y-2.5"
+                  onClick={() => setSelectedSegmentId(seg.id)}
+                  className={`rounded-2xl border p-4 space-y-2.5 transition-colors ${
+                    selectedSegmentId === seg.id
+                      ? "border-cyan-400/60 bg-[#12223C]"
+                      : "border-[#1E3252] bg-[#0D182C]"
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">

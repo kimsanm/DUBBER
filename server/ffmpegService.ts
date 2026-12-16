@@ -789,3 +789,194 @@ export async function renderFinalVideo(params: {
     usedGpu: encoder.usedGpu,
   };
 }
+
+export interface WaveformExtractionResult {
+  durationSec: number;
+  sampleRate: number;
+  bins: number;
+  peaks: number[];
+  rmsDb: number[];
+  meanDb: number;
+  peakDb: number;
+}
+
+const waveformCache = new Map<string, WaveformExtractionResult>();
+const WAVEFORM_CACHE_MAX = 40;
+
+export async function extractWaveformPeaks(
+  filePath: string,
+  requestedBins = 800
+): Promise<WaveformExtractionResult> {
+  const bins = Math.min(1600, Math.max(120, Math.round(requestedBins || 800)));
+  const stats = fs.statSync(filePath);
+  const cacheKey = `${filePath}|${stats.mtimeMs}|${stats.size}|${bins}`;
+  const cached = waveformCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const sampleRate = 8000;
+  let durationSec = await probeAudioDurationSec(filePath);
+
+  const result = await new Promise<WaveformExtractionResult>((resolve, reject) => {
+    const proc = spawn(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        filePath,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        String(sampleRate),
+        "-f",
+        "s16le",
+        "pipe:1",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+
+    const hasKnownDuration = Number.isFinite(durationSec) && durationSec > 0.05;
+    const expectedSamples = hasKnownDuration
+      ? Math.max(bins, Math.ceil(durationSec * sampleRate))
+      : 0;
+    const samplesPerBin = hasKnownDuration ? expectedSamples / bins : 0;
+
+    // Streaming accumulators when duration is known (O(bins) RAM regardless of video length)
+    const binPeaks = new Float32Array(bins);
+    const binSumSq = new Float64Array(bins);
+    const binCounts = new Uint32Array(bins);
+
+    // Fallback chunk buffer only if duration could not be probed upfront
+    const fallbackChunks: Buffer[] = [];
+    let fallbackBytes = 0;
+    const FALLBACK_MAX_BYTES = 32 * 1024 * 1024;
+
+    let sampleIndex = 0;
+    let leftoverByte: number | null = null;
+    let stderrTail = "";
+
+    proc.stdout.on("data", (chunk: Buffer) => {
+      if (!hasKnownDuration) {
+        if (fallbackBytes < FALLBACK_MAX_BYTES) {
+          fallbackChunks.push(chunk);
+          fallbackBytes += chunk.length;
+        }
+        return;
+      }
+
+      let buf = chunk;
+      if (leftoverByte !== null) {
+        buf = Buffer.concat([Buffer.from([leftoverByte]), chunk]);
+        leftoverByte = null;
+      }
+      const evenLen = buf.length - (buf.length % 2);
+      if (evenLen < buf.length) {
+        leftoverByte = buf[buf.length - 1];
+      }
+
+      for (let off = 0; off < evenLen; off += 2) {
+        const s = buf.readInt16LE(off) / 32768;
+        const absS = Math.abs(s);
+        const b = Math.min(bins - 1, Math.floor(sampleIndex / samplesPerBin));
+        if (absS > binPeaks[b]) binPeaks[b] = absS;
+        binSumSq[b] += s * s;
+        binCounts[b] += 1;
+        sampleIndex += 1;
+      }
+    });
+
+    proc.stderr.on("data", (d: Buffer) => {
+      stderrTail = (stderrTail + d.toString()).slice(-600);
+    });
+
+    proc.on("error", (err) => reject(err));
+    proc.on("close", (code) => {
+      if (code !== 0) {
+        reject(
+          new Error(
+            `Waveform extraction failed (code ${code}): ${stderrTail.trim() || "No audio stream"}`
+          )
+        );
+        return;
+      }
+
+      if (!hasKnownDuration) {
+        const all = Buffer.concat(fallbackChunks);
+        const totalSamples = Math.floor(all.length / 2);
+        if (totalSamples === 0) {
+          reject(new Error("Audio track is empty or contains no decodable audio."));
+          return;
+        }
+        durationSec = totalSamples / sampleRate;
+        const step = totalSamples / bins;
+        for (let i = 0; i < totalSamples; i++) {
+          const s = all.readInt16LE(i * 2) / 32768;
+          const absS = Math.abs(s);
+          const b = Math.min(bins - 1, Math.floor(i / step));
+          if (absS > binPeaks[b]) binPeaks[b] = absS;
+          binSumSq[b] += s * s;
+          binCounts[b] += 1;
+        }
+      } else if (sampleIndex > 0) {
+        const actualDur = sampleIndex / sampleRate;
+        if (Math.abs(actualDur - durationSec) > 0.25 && actualDur > 0.1) {
+          durationSec = actualDur;
+        }
+      }
+
+      const peaks: number[] = new Array(bins);
+      const rmsDb: number[] = new Array(bins);
+      let globalSumSq = 0;
+      let globalCount = 0;
+      let globalPeak = 0;
+
+      for (let b = 0; b < bins; b++) {
+        const pk = binPeaks[b];
+        if (pk > globalPeak) globalPeak = pk;
+        peaks[b] = Number(pk.toFixed(4));
+
+        const cnt = binCounts[b];
+        if (cnt > 0) {
+          globalSumSq += binSumSq[b];
+          globalCount += cnt;
+          const rms = Math.sqrt(binSumSq[b] / cnt);
+          const db = rms > 1e-5 ? 20 * Math.log10(rms) : -80;
+          rmsDb[b] = Number(Math.max(-80, Math.min(0, db)).toFixed(1));
+        } else {
+          rmsDb[b] = -80;
+        }
+      }
+
+      const globalRms = globalCount > 0 ? Math.sqrt(globalSumSq / globalCount) : 0;
+      const meanDb =
+        globalRms > 1e-5
+          ? Number(Math.max(-80, Math.min(0, 20 * Math.log10(globalRms))).toFixed(1))
+          : -80;
+      const peakDb =
+        globalPeak > 1e-5
+          ? Number(Math.max(-80, Math.min(0, 20 * Math.log10(globalPeak))).toFixed(1))
+          : -80;
+
+      resolve({
+        durationSec: Number(durationSec.toFixed(3)),
+        sampleRate,
+        bins,
+        peaks,
+        rmsDb,
+        meanDb,
+        peakDb,
+      });
+    });
+  });
+
+  if (waveformCache.size >= WAVEFORM_CACHE_MAX) {
+    const oldestKey = waveformCache.keys().next().value;
+    if (oldestKey) waveformCache.delete(oldestKey);
+  }
+  waveformCache.set(cacheKey, result);
+  return result;
+}
+

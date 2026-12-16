@@ -35,6 +35,7 @@ import {
   convertWavToMp3,
   extractAudio,
   extractThumbnail,
+  extractWaveformPeaks,
   mixTimedWavClips,
   probeVideo,
   renderFinalVideo,
@@ -328,6 +329,74 @@ async function startServer() {
       return res.download(fullPath, safeFile);
     }
     res.sendFile(fullPath);
+  });
+
+  app.get("/api/projects/:id/waveform", async (req, res) => {
+    const project = findProjectById(req.params.id);
+    if (!project) return res.status(404).json({ error: "Project not found." });
+
+    const requestedTrack = String(req.query.track || "both").toLowerCase();
+    const bins = Math.min(
+      1600,
+      Math.max(120, Number(req.query.bins) || 800)
+    );
+    const projectDir = getProjectDir(project.folderName);
+
+    const resolveTrack = async (track: "original" | "dubbed") => {
+      const candidates =
+        track === "original"
+          ? [project.files.extractedAudio, project.files.originalVideo]
+          : [project.files.khmerVoice, project.files.khmerVoiceMp3];
+
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        const safeFile = path.basename(candidate);
+        const fullPath = path.join(projectDir, safeFile);
+        if (!fs.existsSync(fullPath)) continue;
+        try {
+          const analysis = await extractWaveformPeaks(fullPath, bins);
+          return {
+            track,
+            filename: safeFile,
+            audioUrl: `/api/projects/${encodeURIComponent(project.id)}/files/${encodeURIComponent(
+              safeFile
+            )}?v=${encodeURIComponent(project.updatedAt)}`,
+            ...analysis,
+          };
+        } catch {
+          // Try next candidate if e.g. originalVideo has no audio stream
+        }
+      }
+      return null;
+    };
+
+    try {
+      const wantOriginal =
+        requestedTrack === "both" || requestedTrack === "original";
+      const wantDubbed =
+        requestedTrack === "both" || requestedTrack === "dubbed";
+
+      const [original, dubbed] = await Promise.all([
+        wantOriginal ? resolveTrack("original") : Promise.resolve(null),
+        wantDubbed ? resolveTrack("dubbed") : Promise.resolve(null),
+      ]);
+
+      const durationSec = Math.max(
+        project.videoMeta?.durationSec || 0,
+        original?.durationSec || 0,
+        dubbed?.durationSec || 0
+      );
+
+      res.json({
+        projectId: project.id,
+        durationSec,
+        original,
+        dubbed,
+      });
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    }
   });
 
   // ------------------------------------------------------------------

@@ -8,9 +8,9 @@ import {
   History,
   Home,
   LogOut,
-  Plus,
   Settings,
   Sparkles,
+  Upload,
 } from "lucide-react";
 import { UI_COPY } from "../i18n/strings";
 import { NavTab, UiLang } from "../types";
@@ -182,18 +182,71 @@ export function NavShell({
             <button
               type="button"
               onClick={onToggleUiLang}
-              className="min-h-[38px] rounded-xl border border-[#1E3252] bg-[#0D182C] px-3 py-1.5 text-xs font-semibold text-cyan-300 transition-colors hover:border-cyan-400/50 hover:bg-[#15243D] whitespace-nowrap shrink-0"
+              title={
+                uiLang === "km"
+                  ? "ភាសាខ្មែរ — ចុចដើម្បីប្ដូរទៅ English"
+                  : "English — Click to switch to ភាសាខ្មែរ"
+              }
+              aria-label={
+                uiLang === "km"
+                  ? "Current language: Khmer. Switch to English"
+                  : "Current language: English. Switch to Khmer"
+              }
+              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[#1E3252] bg-[#0D182C] text-cyan-300 transition-colors hover:border-cyan-400/50 hover:bg-[#15243D] shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
             >
-              {uiLang === "km" ? "KM · ខ្មែរ" : "EN · English"}
+              {uiLang === "km" ? (
+                <svg
+                  viewBox="0 0 24 16"
+                  className="h-4 w-6 rounded-[3px] shadow-xs"
+                  aria-hidden="true"
+                >
+                  <rect width="24" height="4" y="0" fill="#032EA1" />
+                  <rect width="24" height="8" y="4" fill="#E00025" />
+                  <rect width="24" height="4" y="12" fill="#032EA1" />
+                  <path
+                    d="M8 10.8h8v-.8h-.8V8.4h-.8V7.2l-.6-.7-.6.7v1.2h-.6V6.6l-.6-.9-.6.9v1.8h-.6V7.2l-.6-.7-.6.7v1.2h-.8V10H8v.8z"
+                    fill="#FFFFFF"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 16"
+                  className="h-4 w-6 rounded-[3px] shadow-xs"
+                  aria-hidden="true"
+                >
+                  <rect width="24" height="16" fill="#012169" />
+                  <path
+                    d="M0 0L24 16M24 0L0 16"
+                    stroke="#FFFFFF"
+                    strokeWidth="2.6"
+                  />
+                  <path
+                    d="M0 0L24 16M24 0L0 16"
+                    stroke="#C8102E"
+                    strokeWidth="1.2"
+                  />
+                  <path
+                    d="M12 0V16M0 8H24"
+                    stroke="#FFFFFF"
+                    strokeWidth="4.2"
+                  />
+                  <path
+                    d="M12 0V16M0 8H24"
+                    stroke="#C8102E"
+                    strokeWidth="2.4"
+                  />
+                </svg>
+              )}
             </button>
 
             <button
               type="button"
               onClick={onTriggerImport}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400 whitespace-nowrap shrink-0"
+              title={copy.startNew}
+              aria-label={copy.startNew}
+              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl bg-emerald-500 text-slate-950 transition-colors hover:bg-emerald-400 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
             >
-              <Plus className="h-4 w-4" />
-              <span>{copy.startNew}</span>
+              <Upload className="h-4 w-4 stroke-[2.4]" />
             </button>
           </div>
         </div>

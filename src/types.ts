@@ -213,4 +213,25 @@ export interface ClonedVoiceModel {
   updatedAt: string;
 }
 
+export interface WaveformTrackData {
+  track: "original" | "dubbed";
+  filename: string;
+  audioUrl: string;
+  durationSec: number;
+  sampleRate: number;
+  bins: number;
+  peaks: number[];
+  rmsDb: number[];
+  meanDb: number;
+  peakDb: number;
+}
+
+export interface ProjectWaveformResponse {
+  projectId: string;
+  durationSec: number;
+  original: WaveformTrackData | null;
+  dubbed: WaveformTrackData | null;
+}
+
+
 
