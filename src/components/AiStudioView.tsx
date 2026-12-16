@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  AudioWaveform,
   BookOpen,
   Captions,
   Check,
@@ -24,6 +25,7 @@ import {
 } from "../i18n/strings";
 import { exportProjectFileToDrive } from "../services/googleDrive";
 import {
+  ClonedVoiceModel,
   EngineSettings,
   ProjectRecord,
   RenderOptions,
@@ -35,6 +37,7 @@ import {
 } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
 import { GoogleSignInButton } from "./GoogleSignInButton";
+import { VoiceCloningTab } from "./VoiceCloningTab";
 
 interface AiStudioViewProps {
   uiLang: UiLang;
@@ -120,6 +123,28 @@ export function AiStudioView({
   const [exportingAudioKey, setExportingAudioKey] = useState<string | null>(
     null
   );
+  const [clonedModels, setClonedModels] = useState<ClonedVoiceModel[]>([]);
+  const [loadingClonedModels, setLoadingClonedModels] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingClonedModels(true);
+    fetchJsonWithRetry<{ models?: ClonedVoiceModel[] }>("/api/voice-clones")
+      .then(({ res, data }) => {
+        if (!cancelled && res.ok && Array.isArray(data.models)) {
+          setClonedModels(data.models);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: Voice Cloning tab allows creating/refreshing models
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingClonedModels(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function switchTtsProvider(next: "gemini" | "free") {
     onChangeSettings?.({ ...settings, ttsProvider: next });
@@ -541,6 +566,7 @@ export function AiStudioView({
       { id: "translate", label: copy.studioTabs.translate, icon: Languages },
       { id: "recap", label: copy.studioTabs.recap, icon: BookOpen },
       { id: "voice", label: copy.studioTabs.voice, icon: Mic },
+      { id: "clone", label: copy.studioTabs.clone, icon: AudioWaveform },
       { id: "subtitles", label: copy.studioTabs.subtitles, icon: Captions },
       { id: "render", label: copy.studioTabs.render, icon: Film },
     ];
@@ -886,6 +912,21 @@ export function AiStudioView({
                               {v.name}
                             </option>
                           ))}
+                          {clonedModels.length > 0 && (
+                            <optgroup
+                              label={
+                                uiLang === "km"
+                                  ? "សំឡេងដែលបានចម្លង (Cloned)"
+                                  : "Cloned Voice Models"
+                              }
+                            >
+                              {clonedModels.map((m) => (
+                                <option key={m.id} value={`clone:${m.id}`}>
+                                  {m.name} ({Math.round(m.similarity * 100)}%)
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                         </select>
                       </div>
                       <div>
@@ -1524,6 +1565,21 @@ export function AiStudioView({
                       {v.name}
                     </option>
                   ))}
+                  {clonedModels.length > 0 && (
+                    <optgroup
+                      label={
+                        uiLang === "km"
+                          ? "សំឡេងដែលបានចម្លង (Cloned)"
+                          : "Cloned Voice Models"
+                      }
+                    >
+                      {clonedModels.map((m) => (
+                        <option key={m.id} value={`clone:${m.id}`}>
+                          {m.name} ({Math.round(m.similarity * 100)}%)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
 
@@ -1749,6 +1805,21 @@ export function AiStudioView({
                           {v.name}
                         </option>
                       ))}
+                      {clonedModels.length > 0 && (
+                        <optgroup
+                          label={
+                            uiLang === "km"
+                              ? "សំឡេងដែលបានចម្លង (Cloned)"
+                              : "Cloned Voice Models"
+                          }
+                        >
+                          {clonedModels.map((m) => (
+                            <option key={m.id} value={`clone:${m.id}`}>
+                              {m.name} ({Math.round(m.similarity * 100)}%)
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                 ))}
@@ -1756,6 +1827,35 @@ export function AiStudioView({
             )}
           </div>
         </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* TAB 3B: VOICE CLONING STUDIO                                 */}
+      {/* ============================================================ */}
+      {subTab === "clone" && (
+        <VoiceCloningTab
+          uiLang={uiLang}
+          settings={settings}
+          ttsProvider={ttsProvider}
+          onSwitchTtsProvider={switchTtsProvider}
+          activeProject={activeProject}
+          onAssignClonedVoiceToSpeaker={async (speaker, clonedVoiceValue) => {
+            if (!activeProject) return;
+            const updated = {
+              ...activeProject.speakerVoices,
+              [speaker]: clonedVoiceValue,
+            };
+            onUpdateProject({ ...activeProject, speakerVoices: updated });
+            await persistProjectPatch({ speakerVoices: updated });
+          }}
+          models={clonedModels}
+          loadingModels={loadingClonedModels}
+          onModelsChanged={setClonedModels}
+          onNotifySuccess={notifySuccess}
+          onNotifyError={setErrorMsg}
+          onExportAudio={downloadBase64AudioAsFormat}
+          exportingAudioKey={exportingAudioKey}
+        />
       )}
 
       {/* ============================================================ */}

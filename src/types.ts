@@ -4,6 +4,7 @@ export type StudioSubTab =
   | "translate"
   | "recap"
   | "voice"
+  | "clone"
   | "subtitles"
   | "render";
 
@@ -186,4 +187,30 @@ export interface JobToast {
   downloadFile?: string;
   createdAt: string;
 }
+
+export interface VoiceAcousticProfile {
+  estimatedPitchHz: number;
+  meanVolumeDb: number;
+  toneDescription: string;
+}
+
+export interface ClonedVoiceModel {
+  id: string;
+  name: string;
+  language: string;
+  gender: "female" | "male";
+  baseVoice: string;
+  sampleFilename: string;
+  sampleDurationSec: number;
+  similarity: number;
+  stability: number;
+  pitchShiftSemitones: number;
+  styleExaggeration: number;
+  consentConfirmed: boolean;
+  consentTimestamp: string;
+  acousticProfile?: VoiceAcousticProfile;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

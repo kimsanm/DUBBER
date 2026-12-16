@@ -181,7 +181,10 @@ export const UI_COPY: Record<
   UiLang,
   {
     nav: Record<"home" | "projects" | "studio" | "history" | "settings", string>;
-    studioTabs: Record<"translate" | "recap" | "voice" | "subtitles" | "render", string>;
+    studioTabs: Record<
+      "translate" | "recap" | "voice" | "clone" | "subtitles" | "render",
+      string
+    >;
     welcomeTitle: string;
     welcomeSub: string;
     startNew: string;
@@ -206,6 +209,7 @@ export const UI_COPY: Record<
       translate: "បកប្រែវីដេអូ",
       recap: "សម្រាយរឿង",
       voice: "សំឡេង AI ខ្មែរ",
+      clone: "ចម្លងសំឡេង AI",
       subtitles: "អក្សររត់",
       render: "នាំចេញ MP4",
     },
@@ -232,6 +236,7 @@ export const UI_COPY: Record<
       translate: "Video Dubbing",
       recap: "Story Recap",
       voice: "Khmer Voice",
+      clone: "Voice Cloning",
       subtitles: "Subtitles",
       render: "Render MP4",
     },

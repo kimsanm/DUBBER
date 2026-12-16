@@ -53,6 +53,15 @@ import {
   saveProjectSettings,
   TEMP_UPLOADS,
 } from "./server/storage.ts";
+import {
+  createVoiceCloneModel,
+  deleteVoiceCloneModel,
+  getVoiceCloneModel,
+  getVoiceCloneSamplePath,
+  listVoiceCloneModels,
+  synthesizeWithClonedVoiceModel,
+  updateVoiceCloneModel,
+} from "./server/voiceCloneService.ts";
 import type {
   EngineSettings,
   ProjectRecord,
@@ -820,8 +829,19 @@ async function startServer() {
             project.speakerVoices[seg.speaker] ||
             (settings.ttsVoiceGender === "male" ? "Charon" : "Kore");
           const segText = seg.translatedText || seg.originalText;
-          const wavBuf =
-            settings.ttsProvider === "free"
+          const clonedModel = voiceName.startsWith("clone:")
+            ? getVoiceCloneModel(voiceName.slice("clone:".length))
+            : null;
+          const wavBuf = clonedModel
+            ? (
+                await synthesizeWithClonedVoiceModel({
+                  model: clonedModel,
+                  text: segText,
+                  ttsProvider: settings.ttsProvider === "free" ? "free" : "gemini",
+                  speed: settings.speakingSpeed || 1.0,
+                })
+              ).wavBuffer
+            : settings.ttsProvider === "free"
               ? await generateFreeSpeechWavBuffer({
                   text: segText,
                   voiceName,
@@ -1085,15 +1105,26 @@ async function startServer() {
         targetLanguage?: string;
       };
 
-      let wavBuffer =
-        ttsProvider === "free"
+      const clonedModel = voiceName.startsWith("clone:")
+        ? getVoiceCloneModel(voiceName.slice("clone:".length))
+        : null;
+      let wavBuffer = clonedModel
+        ? (
+            await synthesizeWithClonedVoiceModel({
+              model: clonedModel,
+              text,
+              ttsProvider,
+              speed,
+            })
+          ).wavBuffer
+        : ttsProvider === "free"
           ? await generateFreeSpeechWavBuffer({
               text,
               voiceName,
               targetLanguage,
             })
           : await generateSpeechWavBuffer({ text, voiceName, style });
-      if (Math.abs((speed || 1.0) - 1.0) > 0.02) {
+      if (!clonedModel && Math.abs((speed || 1.0) - 1.0) > 0.02) {
         const tmpIn = path.join(TEMP_UPLOADS, `tts_in_${Date.now()}.wav`);
         const tmpOut = path.join(TEMP_UPLOADS, `tts_out_${Date.now()}.wav`);
         fs.writeFileSync(tmpIn, wavBuffer);
@@ -1253,8 +1284,19 @@ async function startServer() {
           : project.speakerVoices[seg.speaker] ||
             (ttsVoiceGender === "male" ? "Charon" : "Kore");
 
-      const wavBuf =
-        ttsProvider === "free"
+      const clonedModel = voiceName.startsWith("clone:")
+        ? getVoiceCloneModel(voiceName.slice("clone:".length))
+        : null;
+      const wavBuf = clonedModel
+        ? (
+            await synthesizeWithClonedVoiceModel({
+              model: clonedModel,
+              text: spokenText,
+              ttsProvider,
+              speed: speakingSpeed,
+            })
+          ).wavBuffer
+        : ttsProvider === "free"
           ? await generateFreeSpeechWavBuffer({
               text: spokenText,
               voiceName,
@@ -1880,6 +1922,153 @@ async function startServer() {
         })
       );
       res.json({ translatedText: (resp.text || "").trim() });
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // 7. Voice Cloning Studio API (Record/Upload Samples, Preview, Similarity)
+  // ------------------------------------------------------------------
+  app.get("/api/voice-clones", (_req, res) => {
+    res.json({ models: listVoiceCloneModels() });
+  });
+
+  app.post("/api/voice-clones", upload.single("sample"), async (req, res) => {
+    const file = req.file;
+    if (!file) {
+      return res
+        .status(400)
+        .json({ error: "Please record or upload a voice audio sample first." });
+    }
+    try {
+      const body = req.body as Record<string, string | undefined>;
+      const model = await createVoiceCloneModel({
+        name: body.name || "",
+        language: body.language || "km",
+        gender: body.gender === "male" ? "male" : "female",
+        baseVoice: body.baseVoice,
+        similarity: body.similarity ? Number(body.similarity) : undefined,
+        stability: body.stability ? Number(body.stability) : undefined,
+        pitchShiftSemitones: body.pitchShiftSemitones
+          ? Number(body.pitchShiftSemitones)
+          : undefined,
+        styleExaggeration: body.styleExaggeration
+          ? Number(body.styleExaggeration)
+          : undefined,
+        consentConfirmed: body.consentConfirmed === "true",
+        uploadedTempPath: file.path,
+      });
+      res.status(201).json({ model });
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    } finally {
+      if (fs.existsSync(file.path)) {
+        fs.unlinkSync(file.path);
+      }
+    }
+  });
+
+  app.patch("/api/voice-clones/:id", upload.single("sample"), async (req, res) => {
+    const file = req.file;
+    try {
+      const body = req.body as Record<string, unknown>;
+      const parseNum = (val: unknown): number | undefined => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : undefined;
+      };
+      const model = await updateVoiceCloneModel(req.params.id, {
+        name: typeof body.name === "string" ? body.name : undefined,
+        language: typeof body.language === "string" ? body.language : undefined,
+        gender:
+          body.gender === "male" || body.gender === "female"
+            ? body.gender
+            : undefined,
+        baseVoice: typeof body.baseVoice === "string" ? body.baseVoice : undefined,
+        similarity: parseNum(body.similarity),
+        stability: parseNum(body.stability),
+        pitchShiftSemitones: parseNum(body.pitchShiftSemitones),
+        styleExaggeration: parseNum(body.styleExaggeration),
+        uploadedTempPath: file?.path,
+      });
+      res.json({ model });
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    } finally {
+      if (file && fs.existsSync(file.path)) {
+        fs.unlinkSync(file.path);
+      }
+    }
+  });
+
+  app.delete("/api/voice-clones/:id", (req, res) => {
+    const ok = deleteVoiceCloneModel(req.params.id);
+    if (!ok) {
+      return res.status(404).json({ error: "Voice model not found." });
+    }
+    res.json({ ok: true });
+  });
+
+  app.get("/api/voice-clones/:id/sample", (req, res) => {
+    const samplePath = getVoiceCloneSamplePath(req.params.id);
+    if (!samplePath) {
+      return res.status(404).json({ error: "Voice sample not found." });
+    }
+    res.sendFile(samplePath);
+  });
+
+  app.post("/api/voice-clones/:id/preview", async (req, res) => {
+    try {
+      const model = getVoiceCloneModel(req.params.id);
+      if (!model) {
+        return res.status(404).json({ error: "Voice model not found." });
+      }
+      const {
+        text,
+        ttsProvider = "gemini",
+        similarity,
+        stability,
+        pitchShiftSemitones,
+        styleExaggeration,
+        baseVoice,
+        speed = 1.0,
+      } = req.body as {
+        text?: string;
+        ttsProvider?: "gemini" | "free";
+        similarity?: number;
+        stability?: number;
+        pitchShiftSemitones?: number;
+        styleExaggeration?: number;
+        baseVoice?: string;
+        speed?: number;
+      };
+      if (!text?.trim()) {
+        return res
+          .status(400)
+          .json({ error: "Enter a preview script to synthesize." });
+      }
+
+      const { wavBuffer, durationSec } = await synthesizeWithClonedVoiceModel({
+        model,
+        text,
+        ttsProvider,
+        similarity,
+        stability,
+        pitchShiftSemitones,
+        styleExaggeration,
+        baseVoice,
+        speed,
+      });
+
+      res.json({
+        audioBase64: wavBuffer.toString("base64"),
+        mimeType: "audio/wav",
+        durationSec,
+      });
     } catch (err) {
       const { status, message } = formatError(err);
       res.status(status).json({ error: message });
