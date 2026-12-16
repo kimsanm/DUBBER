@@ -1,0 +1,9 @@
+# Exclude standalone PyQt6 desktop app and local media folders from Vercel web builds
+kiksma_desktop
+kiksma_desktop/**
+KIKSMA_OUTPUT
+KIKSMA_OUTPUT/**
+tmp_uploads
+tmp_uploads/**
+*.py
+requirements.txt
