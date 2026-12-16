@@ -164,7 +164,7 @@ async function synthesizeGoogleFreeMp3(
   return combined;
 }
 
-export async function generateFreeSpeechWavBuffer(
+export async function generateFreeSpeechMp3Buffer(
   options: FreeSpeechOptions
 ): Promise<Buffer> {
   const cleaned = options.text.trim().slice(0, 6000);
@@ -193,5 +193,12 @@ export async function generateFreeSpeechWavBuffer(
     mp3Buffer = await synthesizeGoogleFreeMp3(cleaned, options.targetLanguage);
   }
 
+  return mp3Buffer;
+}
+
+export async function generateFreeSpeechWavBuffer(
+  options: FreeSpeechOptions
+): Promise<Buffer> {
+  const mp3Buffer = await generateFreeSpeechMp3Buffer(options);
   return convertAudioBufferToWavBuffer(mp3Buffer, ".mp3", TEMP_UPLOADS);
 }

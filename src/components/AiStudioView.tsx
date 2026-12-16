@@ -36,8 +36,15 @@ import {
   UiLang,
 } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
+import {
+  base64ToUint8Array,
+  SUBTITLE_ENCODING_OPTIONS,
+  triggerBinaryDownload,
+  type SubtitleExportOptions,
+} from "../utils/subtitleEncoding";
 import { AudioWaveformTimeline } from "./AudioWaveformTimeline";
 import { GoogleSignInButton } from "./GoogleSignInButton";
+import { SubtitleExportDropdown } from "./SubtitleExportDropdown";
 import { VoiceCloningTab } from "./VoiceCloningTab";
 
 interface AiStudioViewProps {
@@ -561,39 +568,67 @@ export function AiStudioView({
     }
   }
 
-  async function handleExportSubtitles(
-    format: "srt" | "vtt" | "ass" | "txt",
-    useTranslated = true
-  ) {
+  async function handleExportSubtitles(options: SubtitleExportOptions) {
     if (!activeProject) return;
+    setErrorMsg(null);
     try {
-      const { res, data } = await fetchJsonWithRetry<{ content?: string }>(
-        "/api/subtitles/export",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            segments: activeProject.segments,
-            format,
-            style: activeProject.subtitleStyle,
-            useTranslated,
-          }),
-        }
-      );
-      if (res.ok && data.content) {
-        const blob = new Blob([data.content], {
-          type: "text/plain;charset=utf-8",
-        });
+      const { res, data } = await fetchJsonWithRetry<{
+        content?: string;
+        contentBase64?: string;
+        mimeType?: string;
+        unmappedChars?: number;
+        error?: string;
+      }>("/api/subtitles/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          segments: activeProject.segments,
+          format: options.format,
+          style: activeProject.subtitleStyle,
+          useTranslated: options.track !== "original",
+          track: options.track,
+          encoding: options.encoding,
+          lineEnding: options.lineEnding,
+          includeTimestamps: options.includeTimestamps,
+          includeSpeakers: options.includeSpeakers,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(data.error || "Subtitle export failed.");
+      }
+
+      const filename = `${activeProject.folderName}_${options.track}.${options.format}`;
+      const mimeType = data.mimeType || "text/plain;charset=utf-8";
+
+      if (data.contentBase64) {
+        const bytes = base64ToUint8Array(data.contentBase64);
+        triggerBinaryDownload(bytes, filename, mimeType);
+      } else if (data.content) {
+        const blob = new Blob([data.content], { type: mimeType });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        const suffix = useTranslated ? "translated" : "original";
-        a.download = `${activeProject.folderName}_${suffix}.${format}`;
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
+
+      const encLabel =
+        SUBTITLE_ENCODING_OPTIONS.find((e) => e.value === options.encoding)
+          ?.label || options.encoding.toUpperCase();
+      const unmappedNote =
+        data.unmappedChars && data.unmappedChars > 0
+          ? uiLang === "km"
+            ? ` (មានអក្សរ ${data.unmappedChars} ត្រូវបានជំនួសដោយ '?' ក្នុង ${encLabel})`
+            : ` (${data.unmappedChars} non-Latin chars replaced with '?' in ${encLabel})`
+          : "";
+      notifySuccess(
+        uiLang === "km"
+          ? `បាននាំចេញ ${filename} (${encLabel}, ${options.lineEnding.toUpperCase()})${unmappedNote}`
+          : `Exported ${filename} (${encLabel}, ${options.lineEnding.toUpperCase()})${unmappedNote}`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Export failed.");
     }
@@ -1138,26 +1173,15 @@ export function AiStudioView({
               </div>
               {activeProject && activeProject.segments.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleExportSubtitles("srt", false)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-cyan-400/50"
-                  >
-                    <Download className="h-3 w-3 text-cyan-300" />
-                    <span>Original SRT</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportSubtitles("srt", true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                  >
-                    <Download className="h-3 w-3" />
-                    <span>Translated SRT</span>
-                  </button>
+                  <SubtitleExportDropdown
+                    segments={activeProject.segments}
+                    uiLang={uiLang}
+                    onExport={handleExportSubtitles}
+                  />
                   <button
                     type="button"
                     onClick={() => onSelectSubTab("subtitles")}
-                    className="text-xs font-semibold text-cyan-400 hover:text-cyan-300 pl-1"
+                    className="text-xs font-semibold text-cyan-400 hover:text-cyan-300 pl-1 whitespace-nowrap"
                   >
                     {uiLang === "km" ? "កែសម្រួលលម្អិត" : "Edit Timeline"}
                   </button>
@@ -1950,16 +1974,12 @@ export function AiStudioView({
               </h2>
               {activeProject && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {(["srt", "vtt", "ass", "txt"] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => handleExportSubtitles(fmt)}
-                      className="rounded-lg border border-[#243B61] bg-[#15243D] px-3 py-1.5 font-mono-num text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"
-                    >
-                      .{fmt.toUpperCase()}
-                    </button>
-                  ))}
+                  <SubtitleExportDropdown
+                    segments={activeProject.segments}
+                    uiLang={uiLang}
+                    showAssOption
+                    onExport={handleExportSubtitles}
+                  />
                   <button
                     type="button"
                     onClick={async () => {

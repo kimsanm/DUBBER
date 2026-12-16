@@ -371,15 +371,60 @@ export function formatVttTimestamp(sec: number): string {
   return formatSrtTimestamp(sec).replace(",", ".");
 }
 
+export type SubtitleTrackMode = "translated" | "original" | "bilingual";
+export type SubtitleEncoding =
+  | "utf-8"
+  | "utf-8-bom"
+  | "utf-16le"
+  | "utf-16be"
+  | "windows-1252"
+  | "iso-8859-1";
+export type SubtitleLineEnding = "lf" | "crlf";
+
+export interface SubtitleBuildOptions {
+  track?: SubtitleTrackMode;
+  includeSpeakers?: boolean;
+  includeTimestamps?: boolean;
+}
+
+function resolveSegmentText(
+  seg: SubtitleSegment,
+  useTranslatedOrTrack: boolean | SubtitleTrackMode,
+  includeSpeakers = false
+): string {
+  const track: SubtitleTrackMode =
+    typeof useTranslatedOrTrack === "string"
+      ? useTranslatedOrTrack
+      : useTranslatedOrTrack
+        ? "translated"
+        : "original";
+
+  const orig = (seg.originalText || "").trim();
+  const trans = (seg.translatedText || "").trim();
+  const speakerPrefix =
+    includeSpeakers && seg.speaker?.trim() ? `${seg.speaker.trim()}: ` : "";
+
+  if (track === "original") {
+    return `${speakerPrefix}${orig}`;
+  }
+  if (track === "bilingual") {
+    if (orig && trans && orig !== trans) {
+      return `${speakerPrefix}${orig}\n${trans}`;
+    }
+    return `${speakerPrefix}${trans || orig}`;
+  }
+  return `${speakerPrefix}${trans || orig}`;
+}
+
 export function buildSrtContent(
   segments: SubtitleSegment[],
-  useTranslated = true
+  useTranslated: boolean | SubtitleTrackMode = true,
+  options: SubtitleBuildOptions = {}
 ): string {
+  const track = options.track ?? useTranslated;
   return segments
     .map((seg, i) => {
-      const text = useTranslated
-        ? seg.translatedText || seg.originalText
-        : seg.originalText;
+      const text = resolveSegmentText(seg, track, Boolean(options.includeSpeakers));
       return `${i + 1}\n${formatSrtTimestamp(
         seg.startSec
       )} --> ${formatSrtTimestamp(seg.endSec)}\n${text.trim()}\n`;
@@ -389,13 +434,13 @@ export function buildSrtContent(
 
 export function buildVttContent(
   segments: SubtitleSegment[],
-  useTranslated = true
+  useTranslated: boolean | SubtitleTrackMode = true,
+  options: SubtitleBuildOptions = {}
 ): string {
+  const track = options.track ?? useTranslated;
   const body = segments
     .map((seg, i) => {
-      const text = useTranslated
-        ? seg.translatedText || seg.originalText
-        : seg.originalText;
+      const text = resolveSegmentText(seg, track, Boolean(options.includeSpeakers));
       return `${i + 1}\n${formatVttTimestamp(
         seg.startSec
       )} --> ${formatVttTimestamp(seg.endSec)}\n${text.trim()}\n`;
@@ -404,10 +449,138 @@ export function buildVttContent(
   return `WEBVTT\n\n${body}`;
 }
 
+export function buildTxtContent(
+  segments: SubtitleSegment[],
+  useTranslated: boolean | SubtitleTrackMode = true,
+  options: SubtitleBuildOptions = {}
+): string {
+  const track = options.track ?? useTranslated;
+  return segments
+    .map((seg) => {
+      const text = resolveSegmentText(seg, track, Boolean(options.includeSpeakers));
+      if (options.includeTimestamps) {
+        return `[${formatVttTimestamp(seg.startSec)} --> ${formatVttTimestamp(
+          seg.endSec
+        )}] ${text.trim()}`;
+      }
+      return text.trim();
+    })
+    .filter(Boolean)
+    .join(options.track === "bilingual" ? "\n\n" : "\n");
+}
+
+const CP1252_MAP: Record<number, number> = {
+  0x20ac: 0x80,
+  0x201a: 0x82,
+  0x0192: 0x83,
+  0x201e: 0x84,
+  0x2026: 0x85,
+  0x2020: 0x86,
+  0x2021: 0x87,
+  0x02c6: 0x88,
+  0x2030: 0x89,
+  0x0160: 0x8a,
+  0x2039: 0x8b,
+  0x0152: 0x8c,
+  0x017d: 0x8e,
+  0x2018: 0x91,
+  0x2019: 0x92,
+  0x201c: 0x93,
+  0x201d: 0x94,
+  0x2022: 0x95,
+  0x2013: 0x96,
+  0x2014: 0x97,
+  0x02dc: 0x98,
+  0x2122: 0x99,
+  0x0161: 0x9a,
+  0x203a: 0x9b,
+  0x0153: 0x9c,
+  0x017e: 0x9e,
+  0x0178: 0x9f,
+};
+
+export function encodeSubtitleTextBuffer(
+  rawText: string,
+  encoding: SubtitleEncoding = "utf-8",
+  lineEnding: SubtitleLineEnding = "lf"
+): { buffer: Buffer; normalizedText: string; unmappedChars: number } {
+  const lfText = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const normalizedText =
+    lineEnding === "crlf" ? lfText.replace(/\n/g, "\r\n") : lfText;
+
+  if (encoding === "utf-8") {
+    return {
+      buffer: Buffer.from(normalizedText, "utf8"),
+      normalizedText,
+      unmappedChars: 0,
+    };
+  }
+
+  if (encoding === "utf-8-bom") {
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const body = Buffer.from(normalizedText, "utf8");
+    return {
+      buffer: Buffer.concat([bom, body]),
+      normalizedText,
+      unmappedChars: 0,
+    };
+  }
+
+  if (encoding === "utf-16le") {
+    const bom = Buffer.from([0xff, 0xfe]);
+    const body = Buffer.from(normalizedText, "utf16le");
+    return {
+      buffer: Buffer.concat([bom, body]),
+      normalizedText,
+      unmappedChars: 0,
+    };
+  }
+
+  if (encoding === "utf-16be") {
+    const out = Buffer.alloc(2 + normalizedText.length * 2);
+    out[0] = 0xfe;
+    out[1] = 0xff;
+    for (let i = 0; i < normalizedText.length; i++) {
+      const code = normalizedText.charCodeAt(i);
+      out[2 + i * 2] = (code >> 8) & 0xff;
+      out[2 + i * 2 + 1] = code & 0xff;
+    }
+    return {
+      buffer: out,
+      normalizedText,
+      unmappedChars: 0,
+    };
+  }
+
+  // Single-byte encodings: windows-1252 or iso-8859-1
+  const bytes: number[] = [];
+  let unmappedChars = 0;
+  for (const ch of normalizedText) {
+    const cp = ch.codePointAt(0) ?? 0x3f;
+    if (cp <= 0x7f || (cp >= 0xa0 && cp <= 0xff)) {
+      bytes.push(cp);
+    } else if (encoding === "iso-8859-1" && cp <= 0xff) {
+      bytes.push(cp);
+    } else if (encoding === "windows-1252" && cp in CP1252_MAP) {
+      bytes.push(CP1252_MAP[cp]);
+    } else {
+      bytes.push(0x3f); // '?'
+      unmappedChars++;
+    }
+  }
+
+  return {
+    buffer: Buffer.from(bytes),
+    normalizedText,
+    unmappedChars,
+  };
+}
+
 export function buildAssContent(
   segments: SubtitleSegment[],
   style: SubtitleStyle,
-  useTranslated = true
+  useTranslated: boolean | SubtitleTrackMode = true,
+  options: SubtitleBuildOptions = {}
 ): string {
   const toAssColor = (hex: string) => {
     const clean = hex.replace("#", "");
@@ -448,10 +621,9 @@ export function buildAssContent(
     )}.${String(cs).padStart(2, "0")}`;
   };
 
+  const track = options.track ?? useTranslated;
   const lines = segments.map((seg) => {
-    const text = (
-      useTranslated ? seg.translatedText || seg.originalText : seg.originalText
-    )
+    const text = resolveSegmentText(seg, track, Boolean(options.includeSpeakers))
       .replace(/\r?\n/g, "\\N")
       .trim();
     return `Dialogue: 0,${toAssTime(seg.startSec)},${toAssTime(

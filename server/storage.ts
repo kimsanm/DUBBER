@@ -1,9 +1,19 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import type { ProjectRecord } from "./types.ts";
 
-export const OUTPUT_ROOT = path.resolve(process.cwd(), "KIKSMA_OUTPUT");
-export const TEMP_UPLOADS = path.resolve(process.cwd(), "tmp_uploads");
+function resolveDataRoot(): string {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "kiksma_studio");
+  }
+  return process.cwd();
+}
+
+const DATA_ROOT = resolveDataRoot();
+
+export const OUTPUT_ROOT = path.resolve(DATA_ROOT, "KIKSMA_OUTPUT");
+export const TEMP_UPLOADS = path.resolve(DATA_ROOT, "tmp_uploads");
 
 export function ensureDirectories() {
   if (!fs.existsSync(OUTPUT_ROOT)) {

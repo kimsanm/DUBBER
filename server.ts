@@ -18,7 +18,10 @@ import {
   translateSubtitleSegments,
   translateTextFreeGoogle,
 } from "./server/aiService.ts";
-import { generateFreeSpeechWavBuffer } from "./server/freeTtsService.ts";
+import {
+  generateFreeSpeechMp3Buffer,
+  generateFreeSpeechWavBuffer,
+} from "./server/freeTtsService.ts";
 import {
   clearAllKeySlots,
   clearKeySlot,
@@ -30,16 +33,21 @@ import {
   adjustWavSpeedAndOffset,
   buildAssContent,
   buildSrtContent,
+  buildTxtContent,
   buildVttContent,
   checkFfmpegAvailable,
   convertWavBufferToMp3Buffer,
   convertWavToMp3,
+  encodeSubtitleTextBuffer,
   extractAudio,
   extractThumbnail,
   extractWaveformPeaks,
   mixTimedWavClips,
   probeVideo,
   renderFinalVideo,
+  type SubtitleEncoding,
+  type SubtitleLineEnding,
+  type SubtitleTrackMode,
 } from "./server/ffmpegService.ts";
 import {
   appendProjectLog,
@@ -156,7 +164,7 @@ function formatError(err: unknown): { status: number; message: string } {
   };
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: "30mb" }));
 
@@ -1155,25 +1163,86 @@ async function startServer() {
       format = "srt",
       style = defaultSubtitleStyle(),
       useTranslated = true,
+      track,
+      encoding = "utf-8",
+      lineEnding = "lf",
+      includeTimestamps = false,
+      includeSpeakers = false,
     } = req.body as {
       segments: SubtitleSegment[];
       format: "srt" | "vtt" | "ass" | "txt";
       style?: SubtitleStyle;
       useTranslated?: boolean;
+      track?: SubtitleTrackMode;
+      encoding?: SubtitleEncoding;
+      lineEnding?: SubtitleLineEnding;
+      includeTimestamps?: boolean;
+      includeSpeakers?: boolean;
     };
 
-    let content = "";
-    if (format === "vtt") content = buildVttContent(segments, useTranslated);
-    else if (format === "ass")
-      content = buildAssContent(segments, style, useTranslated);
-    else if (format === "txt") {
-      content = segments
-        .map((s) => (useTranslated ? s.translatedText || s.originalText : s.originalText))
-        .join("\n");
+    const allowedEncodings = new Set<SubtitleEncoding>([
+      "utf-8",
+      "utf-8-bom",
+      "utf-16le",
+      "utf-16be",
+      "windows-1252",
+      "iso-8859-1",
+    ]);
+    const safeEncoding: SubtitleEncoding = allowedEncodings.has(encoding)
+      ? encoding
+      : "utf-8";
+    const safeLineEnding: SubtitleLineEnding =
+      lineEnding === "crlf" ? "crlf" : "lf";
+    const resolvedTrack: SubtitleTrackMode =
+      track === "original" || track === "bilingual" || track === "translated"
+        ? track
+        : useTranslated
+          ? "translated"
+          : "original";
+
+    const buildOpts = {
+      track: resolvedTrack,
+      includeTimestamps: Boolean(includeTimestamps),
+      includeSpeakers: Boolean(includeSpeakers),
+    };
+
+    let rawContent = "";
+    if (format === "vtt") {
+      rawContent = buildVttContent(segments, resolvedTrack, buildOpts);
+    } else if (format === "ass") {
+      rawContent = buildAssContent(segments, style, resolvedTrack, buildOpts);
+    } else if (format === "txt") {
+      rawContent = buildTxtContent(segments, resolvedTrack, buildOpts);
     } else {
-      content = buildSrtContent(segments, useTranslated);
+      rawContent = buildSrtContent(segments, resolvedTrack, buildOpts);
     }
-    res.json({ content, format });
+
+    const { buffer, normalizedText, unmappedChars } = encodeSubtitleTextBuffer(
+      rawContent,
+      safeEncoding,
+      safeLineEnding
+    );
+
+    const mimeBase =
+      format === "vtt"
+        ? "text/vtt"
+        : format === "srt"
+          ? "application/x-subrip"
+          : "text/plain";
+    const charsetParam =
+      safeEncoding === "utf-8-bom" ? "utf-8" : safeEncoding;
+
+    res.json({
+      content: normalizedText,
+      contentBase64: buffer.toString("base64"),
+      format,
+      encoding: safeEncoding,
+      lineEnding: safeLineEnding,
+      track: resolvedTrack,
+      mimeType: `${mimeBase};charset=${charsetParam}`,
+      byteLength: buffer.length,
+      unmappedChars,
+    });
   });
 
   app.post("/api/voices/generate", async (req, res) => {
@@ -1210,20 +1279,55 @@ async function startServer() {
           })
         ).wavBuffer;
       } else if (ttsProvider !== "gemini") {
-        wavBuffer = await generateFreeSpeechWavBuffer({
+        const mp3Buffer = await generateFreeSpeechMp3Buffer({
           text,
           voiceName,
           targetLanguage,
         });
-      } else {
+        const needsSpeedAdjust = Math.abs((speed || 1.0) - 1.0) > 0.02;
+        if (format === "mp3" && !needsSpeedAdjust) {
+          return res.json({
+            audioBase64: mp3Buffer.toString("base64"),
+            mimeType: "audio/mpeg",
+            format: "mp3",
+          });
+        }
         try {
-          wavBuffer = await generateSpeechWavBuffer({ text, voiceName, style });
-        } catch {
           wavBuffer = await generateFreeSpeechWavBuffer({
             text,
             voiceName,
             targetLanguage,
           });
+        } catch {
+          // Serverless runtimes without system FFmpeg can return native MP3 directly
+          return res.json({
+            audioBase64: mp3Buffer.toString("base64"),
+            mimeType: "audio/mpeg",
+            format: "mp3",
+          });
+        }
+      } else {
+        try {
+          wavBuffer = await generateSpeechWavBuffer({ text, voiceName, style });
+        } catch {
+          const mp3Buffer = await generateFreeSpeechMp3Buffer({
+            text,
+            voiceName,
+            targetLanguage,
+          });
+          try {
+            wavBuffer = await generateFreeSpeechWavBuffer({
+              text,
+              voiceName,
+              targetLanguage,
+            });
+          } catch {
+            return res.json({
+              audioBase64: mp3Buffer.toString("base64"),
+              mimeType: "audio/mpeg",
+              format: "mp3",
+            });
+          }
         }
       }
       if (!clonedModel && Math.abs((speed || 1.0) - 1.0) > 0.02) {
@@ -2239,13 +2343,21 @@ async function startServer() {
     }
   );
 
+  return app;
+}
+
+export const app = createApiApp();
+
+async function startServer() {
   // Mount Vite asynchronously in dev so /api/* routes listen immediately on restart
   if (process.env.NODE_ENV !== "production") {
-    const vitePromise = import("vite").then(({ createServer: createViteServer }) =>
-      createViteServer({
-        server: { middlewareMode: true },
-        appType: "spa",
-      })
+    const viteModule = "vite";
+    const vitePromise = import(viteModule).then(
+      ({ createServer: createViteServer }) =>
+        createViteServer({
+          server: { middlewareMode: true },
+          appType: "spa",
+        })
     );
     app.use((req, res, next) => {
       vitePromise
@@ -2270,7 +2382,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
+  });
+}
+
+export default app;
