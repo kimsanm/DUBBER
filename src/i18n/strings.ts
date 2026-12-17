@@ -79,6 +79,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   mergeSegments: false,
   separateMode: "cpu",
   gpuHardwareAcceleration: false,
+  autoFirestoreSyncOnRender: true,
 };
 
 export const FREE_VOICE_CATALOG = [

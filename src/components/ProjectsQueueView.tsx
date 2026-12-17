@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -11,6 +11,7 @@ import {
   FolderSearch,
   FolderUp,
   Loader2,
+  LocateFixed,
   Pause,
   Play,
   RefreshCw,
@@ -94,9 +95,24 @@ export function ProjectsQueueView({
     message: string;
     webViewLink?: string;
   } | null>(null);
+  const [autoFollow, setAutoFollow] = useState(true);
+  const [focusHighlightId, setFocusHighlightId] = useState<string | null>(null);
+
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const lastAutoScrolledIdRef = useRef<string | null>(null);
+  const pendingScrollIdRef = useRef<string | null>(null);
 
   const failedCount = projects.filter((p) => p.status === "Failed").length;
   const waitingCount = projects.filter((p) => p.status === "Waiting").length;
+
+  function isProcessingStatus(status: ProcessingStatus) {
+    return (
+      status !== "Waiting" &&
+      status !== "Completed" &&
+      status !== "Failed" &&
+      status !== "Cancelled"
+    );
+  }
 
   function matchesStatusFilter(
     status: ProcessingStatus,
@@ -127,6 +143,108 @@ export function ProjectsQueueView({
     () => projects.filter((p) => matchesStatusFilter(p.status, statusFilter)),
     [projects, statusFilter]
   );
+
+  const activeProcessingProject = useMemo(
+    () => projects.find((p) => isProcessingStatus(p.status)) || null,
+    [projects]
+  );
+
+  const isActiveVisibleInFilter = useMemo(
+    () =>
+      Boolean(
+        activeProcessingProject &&
+          filteredProjects.some((p) => p.id === activeProcessingProject.id)
+      ),
+    [activeProcessingProject, filteredProjects]
+  );
+
+  const scrollToProjectCard = useCallback((projectId: string) => {
+    const el = cardRefs.current[projectId];
+    if (!el) return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+      inline: "nearest",
+    });
+    setFocusHighlightId(projectId);
+  }, []);
+
+  // Clear brief arrival ring highlight cleanly after transition settles
+  useEffect(() => {
+    if (!focusHighlightId) return;
+    const timer = window.setTimeout(() => {
+      setFocusHighlightId((current) =>
+        current === focusHighlightId ? null : current
+      );
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [focusHighlightId]);
+
+  // Smoothly auto-scroll whenever the active processing item changes while Auto-Follow is on
+  useEffect(() => {
+    const activeId = activeProcessingProject?.id ?? null;
+    if (!activeId) {
+      lastAutoScrolledIdRef.current = null;
+      return;
+    }
+    if (!autoFollow || !isActiveVisibleInFilter) return;
+    if (lastAutoScrolledIdRef.current === activeId) return;
+
+    lastAutoScrolledIdRef.current = activeId;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollToProjectCard(activeId);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    activeProcessingProject?.id,
+    autoFollow,
+    isActiveVisibleInFilter,
+    scrollToProjectCard,
+  ]);
+
+  // Fulfill deferred scroll when switching filter tabs via "Jump to Active"
+  useEffect(() => {
+    const targetId = pendingScrollIdRef.current;
+    if (!targetId) return;
+    if (!filteredProjects.some((p) => p.id === targetId)) return;
+    pendingScrollIdRef.current = null;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollToProjectCard(targetId);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [filteredProjects, scrollToProjectCard]);
+
+  function handleJumpToActive() {
+    if (!activeProcessingProject) return;
+    lastAutoScrolledIdRef.current = activeProcessingProject.id;
+    if (!isActiveVisibleInFilter) {
+      pendingScrollIdRef.current = activeProcessingProject.id;
+      setStatusFilter("all");
+      return;
+    }
+    scrollToProjectCard(activeProcessingProject.id);
+  }
+
+  function handleToggleAutoFollow() {
+    setAutoFollow((prev) => {
+      const next = !prev;
+      if (next && activeProcessingProject) {
+        lastAutoScrolledIdRef.current = activeProcessingProject.id;
+        if (!isActiveVisibleInFilter) {
+          pendingScrollIdRef.current = activeProcessingProject.id;
+          setStatusFilter("all");
+        } else {
+          window.requestAnimationFrame(() => {
+            scrollToProjectCard(activeProcessingProject.id);
+          });
+        }
+      }
+      return next;
+    });
+  }
 
   async function handleViewLog(proj: ProjectRecord) {
     try {
@@ -402,63 +520,107 @@ export function ProjectsQueueView({
         </div>
       )}
 
-      {/* Status Filtering Tabs */}
+      {/* Status Filtering Tabs & Auto-Follow Active Controls */}
       {projects.length > 0 && (
-        <div
-          role="tablist"
-          aria-label={uiLang === "km" ? "ត្រងតាមស្ថានភាពគម្រោង" : "Filter projects by status"}
-          className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#1E3252] bg-[#0D182C] p-2.5"
-        >
-          {(
-            [
-              {
-                id: "all" as const,
-                label: uiLang === "km" ? "ទាំងអស់" : "All",
-                count: filterCounts.all,
-                activeClass: "border-cyan-400/50 bg-[#15243D] text-cyan-200",
-              },
-              {
-                id: "processing" as const,
-                label: uiLang === "km" ? "កំពុងដំណើរការ" : "Processing",
-                count: filterCounts.processing,
-                activeClass: "border-cyan-400/50 bg-cyan-500/15 text-cyan-200",
-              },
-              {
-                id: "completed" as const,
-                label: uiLang === "km" ? "បានបញ្ចប់" : "Completed",
-                count: filterCounts.completed,
-                activeClass:
-                  "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
-              },
-              {
-                id: "failed" as const,
-                label: uiLang === "km" ? "បរាជ័យ" : "Failed",
-                count: filterCounts.failed,
-                activeClass: "border-rose-400/50 bg-rose-500/15 text-rose-200",
-              },
-            ]
-          ).map((tab) => {
-            const active = statusFilter === tab.id;
-            return (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#1E3252] bg-[#0D182C] p-2.5">
+          <div
+            role="tablist"
+            aria-label={
+              uiLang === "km"
+                ? "ត្រងតាមស្ថានភាពគម្រោង"
+                : "Filter projects by status"
+            }
+            className="flex flex-wrap items-center gap-2"
+          >
+            {(
+              [
+                {
+                  id: "all" as const,
+                  label: uiLang === "km" ? "ទាំងអស់" : "All",
+                  count: filterCounts.all,
+                  activeClass: "border-cyan-400/50 bg-[#15243D] text-cyan-200",
+                },
+                {
+                  id: "processing" as const,
+                  label: uiLang === "km" ? "កំពុងដំណើរការ" : "Processing",
+                  count: filterCounts.processing,
+                  activeClass: "border-cyan-400/50 bg-cyan-500/15 text-cyan-200",
+                },
+                {
+                  id: "completed" as const,
+                  label: uiLang === "km" ? "បានបញ្ចប់" : "Completed",
+                  count: filterCounts.completed,
+                  activeClass:
+                    "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
+                },
+                {
+                  id: "failed" as const,
+                  label: uiLang === "km" ? "បរាជ័យ" : "Failed",
+                  count: filterCounts.failed,
+                  activeClass: "border-rose-400/50 bg-rose-500/15 text-rose-200",
+                },
+              ]
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? tab.activeClass
+                      : "border-transparent text-slate-300 hover:bg-[#15243D]/70 hover:text-white"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="font-mono-num tabular-nums text-[11px] opacity-85">
+                    ({tab.count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeProcessingProject && (
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setStatusFilter(tab.id)}
-                className={`inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  active
-                    ? tab.activeClass
-                    : "border-transparent text-slate-300 hover:bg-[#15243D]/70 hover:text-white"
-                }`}
+                onClick={handleJumpToActive}
+                className="inline-flex min-h-[36px] max-w-[260px] items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
               >
-                <span>{tab.label}</span>
-                <span className="font-mono-num text-[11px] opacity-85">
-                  ({tab.count})
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-cyan-300" />
+                <span className="truncate">{activeProcessingProject.title}</span>
+                <span className="font-mono-num tabular-nums text-[11px] text-cyan-300 shrink-0">
+                  {activeProcessingProject.progress}%
                 </span>
               </button>
-            );
-          })}
+            )}
+
+            <button
+              type="button"
+              aria-pressed={autoFollow}
+              onClick={handleToggleAutoFollow}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 ${
+                autoFollow
+                  ? "border-cyan-400/50 bg-[#15243D] text-cyan-200"
+                  : "border-[#243B61] bg-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {uiLang === "km"
+                  ? autoFollow
+                    ? "តាមដានស្វ័យប្រវត្តិ"
+                    : "តាមដាន៖ បិទ"
+                  : autoFollow
+                    ? "Auto-Follow"
+                    : "Auto-Follow Off"}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -483,25 +645,36 @@ export function ProjectsQueueView({
           filteredProjects.map((proj) => {
           const fullIndex = projects.findIndex((p) => p.id === proj.id);
           const isSelected = proj.id === activeProjectId;
-          const isActiveProcessing =
-            proj.status !== "Waiting" &&
-            proj.status !== "Completed" &&
-            proj.status !== "Failed" &&
-            proj.status !== "Cancelled";
+          const isActiveProcessing = isProcessingStatus(proj.status);
+          const isFocusHighlighted = focusHighlightId === proj.id;
 
           return (
             <div
               key={proj.id}
-              className={`rounded-2xl border bg-[#0D182C] p-4 sm:p-5 transition-colors ${
-                isSelected
-                  ? "border-cyan-400/60"
-                  : "border-[#1E3252]"
+              ref={(el) => {
+                cardRefs.current[proj.id] = el;
+              }}
+              data-active-processing={isActiveProcessing ? "true" : undefined}
+              className={`rounded-2xl border p-4 sm:p-5 scroll-mt-24 transition-all duration-300 ${
+                isActiveProcessing
+                  ? isFocusHighlighted
+                    ? "border-cyan-300 bg-[#122442] ring-2 ring-cyan-400/60 shadow-lg shadow-cyan-950/50"
+                    : "border-cyan-400/75 bg-[#10203B] ring-1 ring-cyan-400/35 shadow-md shadow-cyan-950/40"
+                  : isSelected
+                    ? "border-cyan-400/60 bg-[#0D182C]"
+                    : "border-[#1E3252] bg-[#0D182C]"
               }`}
             >
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 {/* Thumbnail + Metadata */}
                 <div className="flex items-start gap-4 min-w-0 flex-1">
-                  <div className="h-20 w-32 shrink-0 overflow-hidden rounded-xl border border-[#1E3252] bg-[#15243D]">
+                  <div
+                    className={`relative h-20 w-32 shrink-0 overflow-hidden rounded-xl border bg-[#15243D] transition-colors ${
+                      isActiveProcessing
+                        ? "border-cyan-400/70"
+                        : "border-[#1E3252]"
+                    }`}
+                  >
                     {proj.files.thumbnail ? (
                       <img
                         src={`/api/projects/${proj.id}/files/${proj.files.thumbnail}`}
@@ -512,6 +685,11 @@ export function ProjectsQueueView({
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-slate-500">
                         <Clapperboard className="h-6 w-6" />
+                      </div>
+                    )}
+                    {isActiveProcessing && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-[#071122]/45">
+                        <Loader2 className="h-6 w-6 animate-spin text-cyan-300" />
                       </div>
                     )}
                   </div>
@@ -575,17 +753,40 @@ export function ProjectsQueueView({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                      {isActiveProcessing && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300 shrink-0" />
+                      )}
                       <span className={`font-semibold ${statusColor(proj.status)}`}>
                         {proj.status}
                       </span>
-                      <span className="font-mono-num text-slate-300">
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                      <span className="font-mono-num tabular-nums text-slate-200">
                         {proj.progress}%
                       </span>
+                      {isActiveProcessing && estimateRemaining(proj) && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-600">
+                            ·
+                          </span>
+                          <span className="font-mono-num tabular-nums text-slate-400">
+                            {estimateRemaining(proj)}
+                          </span>
+                        </>
+                      )}
                       {isActiveProcessing && (
-                        <span className="font-mono-num text-slate-400">
-                          {estimateRemaining(proj)}
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-slate-600">
+                            ·
+                          </span>
+                          <span className="font-semibold text-cyan-300">
+                            {uiLang === "km"
+                              ? "កំពុងដំណើរការក្នុងជួរ"
+                              : "Active in Queue"}
+                          </span>
+                        </>
                       )}
                       {proj.errorMessage && (
                         <span className="text-rose-400">{proj.errorMessage}</span>
@@ -666,14 +867,20 @@ export function ProjectsQueueView({
               </div>
 
               {/* Progress Bar */}
-              <div className="mt-3.5 h-1.5 overflow-hidden rounded-full bg-[#15243D]">
+              <div
+                className={`mt-3.5 overflow-hidden rounded-full bg-[#15243D] transition-all ${
+                  isActiveProcessing ? "h-2" : "h-1.5"
+                }`}
+              >
                 <div
-                  className={`h-full transition-all ${
+                  className={`h-full transition-[width] duration-300 ease-out ${
                     proj.status === "Completed"
                       ? "bg-emerald-400"
                       : proj.status === "Failed"
                         ? "bg-rose-500"
-                        : "bg-cyan-400"
+                        : isActiveProcessing
+                          ? "bg-gradient-to-r from-cyan-500 via-cyan-300 to-cyan-400"
+                          : "bg-cyan-400"
                   }`}
                   style={{ width: `${proj.progress}%` }}
                 />

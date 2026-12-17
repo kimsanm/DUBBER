@@ -72,9 +72,17 @@ interface SettingsViewProps {
   onGoogleLogout?: () => Promise<void>;
   onOpenDriveModal?: () => void;
   onSyncPreferencesToCloud?: () => Promise<void>;
+  onToggleAutoFirestoreSync?: (enabled: boolean) => void;
   cloudSyncing?: boolean;
   cloudSyncFeedback?: { ok: boolean; message: string } | null;
   cloudProjectsCount?: number;
+  lastAutoSync?: {
+    ok: boolean;
+    projectTitle: string;
+    status: "Completed" | "Failed";
+    syncedAt: string;
+    error?: string;
+  } | null;
 }
 
 export function SettingsView({
@@ -100,9 +108,11 @@ export function SettingsView({
   onGoogleLogout,
   onOpenDriveModal,
   onSyncPreferencesToCloud,
+  onToggleAutoFirestoreSync,
   cloudSyncing = false,
   cloudSyncFeedback = null,
   cloudProjectsCount = 0,
+  lastAutoSync = null,
 }: SettingsViewProps) {
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -2055,6 +2065,106 @@ export function SettingsView({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Automatic Background Firestore Sync Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#1E3252] bg-[#111E35] p-4">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-semibold text-white">
+              {uiLang === "km"
+                ? "សមកាលកម្ម Firestore ស្វ័យប្រវត្តិនៅពេលបង្កើតវីដេអូរួចរាល់"
+                : "Automatic Background Firestore Sync on Render Finish"}
+            </p>
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              {uiLang === "km"
+                ? "រក្សាទុកស្ថានភាពគម្រោង ភាគរយដំណើរការ និងភាសាទៅ Firestore ដោយស្វ័យប្រវត្តិរៀងរាល់ពេលការផលិតវីដេអូបានបញ្ចប់។"
+                : "Automatically sync project status, progress, and language metadata to Firestore in the background every time a render job finishes."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-slate-400">
+              <span
+                className={
+                  settings.autoFirestoreSyncOnRender !== false
+                    ? googleUser
+                      ? "text-emerald-300 font-medium"
+                      : "text-amber-300 font-medium"
+                    : "text-slate-400"
+                }
+              >
+                {settings.autoFirestoreSyncOnRender !== false
+                  ? googleUser
+                    ? uiLang === "km"
+                      ? "បើកដំណើរការសម្រាប់គណនីរបស់អ្នក"
+                      : "Enabled for your signed-in account"
+                    : uiLang === "km"
+                      ? "បានបើក (សូមចូលគណនី Google ខាងក្រោមដើម្បីចាប់ផ្តើម)"
+                      : "Enabled — sign in with Google below to sync"
+                  : uiLang === "km"
+                    ? "បានបិទ (ប្រើប៊ូតុងសមកាលកម្មដោយដៃ)"
+                    : "Disabled (manual cloud sync only)"}
+              </span>
+              {lastAutoSync && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={
+                      lastAutoSync.ok ? "text-cyan-300" : "text-rose-300"
+                    }
+                  >
+                    {lastAutoSync.ok
+                      ? uiLang === "km"
+                        ? `សមកាលកម្មចុងក្រោយ៖ ${lastAutoSync.projectTitle} (${lastAutoSync.status})`
+                        : `Last auto-sync: ${lastAutoSync.projectTitle} (${lastAutoSync.status})`
+                      : uiLang === "km"
+                        ? `សមកាលកម្មស្វ័យប្រវត្តិបរាជ័យ៖ ${lastAutoSync.projectTitle}`
+                        : `Auto-sync failed for ${lastAutoSync.projectTitle}`}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-num tabular-nums text-slate-400">
+                    {new Date(lastAutoSync.syncedAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.autoFirestoreSyncOnRender !== false}
+            aria-label={
+              uiLang === "km"
+                ? "បើក ឬបិទសមកាលកម្ម Firestore ស្វ័យប្រវត្តិ"
+                : "Toggle automatic background Firestore sync on render finish"
+            }
+            onClick={() => {
+              const nextEnabled = settings.autoFirestoreSyncOnRender === false;
+              if (onToggleAutoFirestoreSync) {
+                onToggleAutoFirestoreSync(nextEnabled);
+              } else {
+                onChangeSettings({
+                  ...settings,
+                  autoFirestoreSyncOnRender: nextEnabled,
+                });
+              }
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 ${
+              settings.autoFirestoreSyncOnRender !== false
+                ? "border-emerald-400/60 bg-emerald-500"
+                : "border-[#2B4672] bg-[#1B2F52]"
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                settings.autoFirestoreSyncOnRender !== false
+                  ? "translate-x-5"
+                  : "translate-x-1"
+              }`}
+            />
+          </button>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">

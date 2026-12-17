@@ -1,8 +1,10 @@
 import "dotenv/config";
 import type { ChildProcess } from "child_process";
+import dns from "dns/promises";
 import express from "express";
 import fs from "fs";
 import multer from "multer";
+import net from "net";
 import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -507,6 +509,273 @@ export function createApiApp(): express.Express {
       }
       const { status, message } = formatError(err);
       res.status(status).json({ error: message });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // 3a. Direct Video URL Import (SSRF-safe + FFprobe verification)
+  // ------------------------------------------------------------------
+  function isPrivateOrReservedIp(ip: string): boolean {
+    if (net.isIPv4(ip)) {
+      const parts = ip.split(".").map(Number);
+      if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      if (a >= 224) return true;
+      return false;
+    }
+    if (net.isIPv6(ip)) {
+      const lower = ip.toLowerCase();
+      if (
+        lower === "::" ||
+        lower === "::1" ||
+        lower.startsWith("fe80:") ||
+        lower.startsWith("fc") ||
+        lower.startsWith("fd") ||
+        lower.startsWith("ff")
+      ) {
+        return true;
+      }
+      if (lower.startsWith("::ffff:")) {
+        return isPrivateOrReservedIp(lower.slice(7));
+      }
+      return false;
+    }
+    return true;
+  }
+
+  async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error("Invalid video URL. Please enter a valid http:// or https:// link.");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Only http:// and https:// video links are supported.");
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !host ||
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      throw new Error("Local or private network URLs cannot be imported.");
+    }
+    if (net.isIP(host)) {
+      if (isPrivateOrReservedIp(host)) {
+        throw new Error("Private or reserved IP addresses cannot be imported.");
+      }
+      return parsed;
+    }
+    const records = await dns.lookup(host, { all: true });
+    if (!records.length || records.some((r) => isPrivateOrReservedIp(r.address))) {
+      throw new Error("Target host resolves to a private or disallowed address.");
+    }
+    return parsed;
+  }
+
+  async function fetchPublicVideoWithRedirects(
+    initialUrl: string,
+    maxRedirects = 5
+  ): Promise<{ response: globalThis.Response; finalUrl: URL }> {
+    let currentUrl = await assertPublicHttpUrl(initialUrl);
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const response = await fetch(currentUrl.toString(), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(120000),
+        headers: {
+          "User-Agent": "PRO-DUBBER/1.0 (+video-importer)",
+          Accept: "video/*,application/octet-stream;q=0.9,*/*;q=0.5",
+        },
+      });
+      if (
+        response.status >= 300 &&
+        response.status < 400 &&
+        response.headers.get("location")
+      ) {
+        const location = response.headers.get("location")!;
+        currentUrl = await assertPublicHttpUrl(
+          new URL(location, currentUrl).toString()
+        );
+        continue;
+      }
+      return { response, finalUrl: currentUrl };
+    }
+    throw new Error("Too many redirects while fetching video URL.");
+  }
+
+  app.post("/api/videos/import-url", async (req, res) => {
+    const {
+      url,
+      title,
+      targetLanguage = "km",
+    } = req.body as {
+      url?: string;
+      title?: string;
+      targetLanguage?: string;
+    };
+
+    const trimmedUrl = String(url || "").trim();
+    if (!trimmedUrl) {
+      return res.status(400).json({ error: "Please enter a video URL." });
+    }
+
+    let projectDirToCleanup: string | null = null;
+    try {
+      const { response, finalUrl } = await fetchPublicVideoWithRedirects(trimmedUrl);
+      if (!response.ok || !response.body) {
+        return res.status(400).json({
+          error: `Could not download video (HTTP ${response.status}). Make sure the link is a direct, publicly accessible video file.`,
+        });
+      }
+
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("text/html")) {
+        return res.status(400).json({
+          error:
+            "That link points to a web page instead of a direct video file (.mp4, .mov, .webm, .mkv). Please paste a direct video file URL.",
+        });
+      }
+
+      const maxBytes = 500 * 1024 * 1024;
+      const contentLengthHeader = Number(response.headers.get("content-length") || 0);
+      if (contentLengthHeader > maxBytes) {
+        return res.status(400).json({
+          error: "Remote video exceeds the 500 MB upload limit.",
+        });
+      }
+
+      const rawPathname = decodeURIComponent(finalUrl.pathname || "");
+      const pathExt = path.extname(rawPathname).toLowerCase();
+      const allowedExts = new Set([".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"]);
+      const ext = allowedExts.has(pathExt)
+        ? pathExt
+        : contentType.includes("webm")
+          ? ".webm"
+          : contentType.includes("quicktime")
+            ? ".mov"
+            : contentType.includes("matroska")
+              ? ".mkv"
+              : ".mp4";
+
+      const urlFileName = path.basename(rawPathname, pathExt) || "Imported_Video";
+      const customTitle = String(title || "").trim();
+      const baseName = customTitle || urlFileName || "Imported_Video";
+      const safeFolder = sanitizeFolderName(baseName);
+      let finalFolder = safeFolder;
+      if (fs.existsSync(getProjectDir(safeFolder))) {
+        finalFolder = `${safeFolder}_${Date.now().toString().slice(-4)}`;
+      }
+
+      const projectDir = getProjectDir(finalFolder);
+      projectDirToCleanup = projectDir;
+      fs.mkdirSync(projectDir, { recursive: true });
+
+      const originalName = `Original_Video${ext}`;
+      const destVideoPath = path.join(projectDir, originalName);
+      const writeStream = fs.createWriteStream(destVideoPath);
+      const webReader = response.body.getReader();
+      let downloadedBytes = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await webReader.read();
+          if (done) break;
+          if (value) {
+            downloadedBytes += value.byteLength;
+            if (downloadedBytes > maxBytes) {
+              throw new Error("Remote video exceeds the 500 MB upload limit.");
+            }
+            if (!writeStream.write(value)) {
+              await new Promise<void>((resolve) => writeStream.once("drain", resolve));
+            }
+          }
+        }
+        await new Promise<void>((resolve, reject) => {
+          writeStream.end(() => resolve());
+          writeStream.on("error", reject);
+        });
+      } catch (streamErr) {
+        writeStream.destroy();
+        throw streamErr;
+      }
+
+      if (downloadedBytes < 1024) {
+        throw new Error("Downloaded file is too small to be a valid video.");
+      }
+
+      const meta = await probeVideo(destVideoPath);
+      if (meta.durationSec <= 0 && meta.width <= 0 && !meta.hasAudio) {
+        throw new Error(
+          "The URL did not return a playable video file (MP4, MOV, WebM, MKV)."
+        );
+      }
+
+      const thumbName = "thumbnail.jpg";
+      const thumbOk = await extractThumbnail(
+        destVideoPath,
+        path.join(projectDir, thumbName),
+        meta.durationSec
+      );
+
+      const originalFilename = `${baseName}${ext}`;
+      const project: ProjectRecord = {
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        folderName: finalFolder,
+        title: baseName,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        sourceLanguage: "Auto",
+        targetLanguage: String(targetLanguage || "km"),
+        status: "Waiting",
+        progress: 0,
+        videoMeta: {
+          originalFilename,
+          fileSizeBytes: meta.fileSizeBytes,
+          durationSec: meta.durationSec,
+          width: meta.width,
+          height: meta.height,
+          resolutionLabel: meta.resolutionLabel,
+          hasAudio: meta.hasAudio,
+        },
+        files: {
+          originalVideo: originalName,
+          thumbnail: thumbOk ? thumbName : undefined,
+        },
+        speakerVoices: {
+          "Speaker 1": "Kore",
+          "Speaker 2": "Puck",
+          "Speaker 3": "Charon",
+        },
+        segments: [],
+        subtitleStyle: defaultSubtitleStyle(),
+        renderOptions: defaultRenderOptions(),
+      };
+
+      saveProjectSettings(project);
+      appendProjectLog(
+        finalFolder,
+        `Imported from URL "${finalUrl.hostname}" (${meta.resolutionLabel}, ${meta.durationSec.toFixed(
+          1
+        )}s)`
+      );
+      projectDirToCleanup = null;
+
+      res.json({ project });
+    } catch (err) {
+      if (projectDirToCleanup && fs.existsSync(projectDirToCleanup)) {
+        fs.rmSync(projectDirToCleanup, { recursive: true, force: true });
+      }
+      const message =
+        err instanceof Error ? err.message : "Failed to import video from URL.";
+      res.status(400).json({ error: message });
     }
   });
 

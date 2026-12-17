@@ -13,6 +13,10 @@ import { NavShell } from "./components/NavShell";
 import { NotificationToasts } from "./components/NotificationToasts";
 import { ProjectsQueueView } from "./components/ProjectsQueueView";
 import { SettingsView } from "./components/SettingsView";
+import type {
+  ImportUrlOptions,
+  UploadFilesOptions,
+} from "./components/VideoImportPanel";
 import { DEFAULT_ENGINE_SETTINGS } from "./i18n/strings";
 import { googleSignIn, initAuth, logout } from "./services/firebase";
 import {
@@ -126,12 +130,20 @@ export default function App() {
     ok: boolean;
     message: string;
   } | null>(null);
+  const [lastAutoSync, setLastAutoSync] = useState<{
+    ok: boolean;
+    projectTitle: string;
+    status: "Completed" | "Failed";
+    syncedAt: string;
+    error?: string;
+  } | null>(null);
 
   const queuePausedRef = useRef(false);
   const quickImportRef = useRef<HTMLInputElement | null>(null);
   const prevStatusesRef = useRef<Map<string, ProcessingStatus>>(new Map());
   const statusesInitializedRef = useRef(false);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
+  const autoSyncedKeysRef = useRef<Set<string>>(new Set());
   const profileReadyUidRef = useRef<string | null>(null);
 
   const bootstrapUserCloudSession = useCallback(async (user: User) => {
@@ -240,6 +252,69 @@ export default function App() {
       setCloudSyncing(false);
     }
   }, [googleUser, projects, settings, uiLang]);
+
+  const handleToggleAutoFirestoreSync = useCallback(
+    (enabled: boolean) => {
+      const nextSettings: EngineSettings = {
+        ...settings,
+        autoFirestoreSyncOnRender: enabled,
+      };
+      setSettings(nextSettings);
+      if (googleUser) {
+        void (async () => {
+          try {
+            if (profileReadyUidRef.current !== googleUser.uid) {
+              await ensureUserProfile(googleUser);
+              profileReadyUidRef.current = googleUser.uid;
+            }
+            await saveEnginePreferencesToCloud(googleUser.uid, nextSettings);
+          } catch {
+            // Non-fatal background preference sync error
+          }
+        })();
+      }
+    },
+    [googleUser, settings]
+  );
+
+  const triggerBackgroundProjectSync = useCallback(
+    (proj: ProjectRecord, finalStatus: "Completed" | "Failed") => {
+      if (!googleUser || settings.autoFirestoreSyncOnRender === false) return;
+      const syncKey = `${googleUser.uid}:${proj.id}:${proj.updatedAt}:${finalStatus}`;
+      if (autoSyncedKeysRef.current.has(syncKey)) return;
+      autoSyncedKeysRef.current.add(syncKey);
+
+      void (async () => {
+        try {
+          if (profileReadyUidRef.current !== googleUser.uid) {
+            await ensureUserProfile(googleUser);
+            profileReadyUidRef.current = googleUser.uid;
+          }
+          await syncProjectMetadataToCloud(googleUser.uid, proj);
+          const refreshed = await listCloudProjects(googleUser.uid);
+          setCloudProjects(refreshed);
+          setLastAutoSync({
+            ok: true,
+            projectTitle: proj.title,
+            status: finalStatus,
+            syncedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          setLastAutoSync({
+            ok: false,
+            projectTitle: proj.title,
+            status: finalStatus,
+            syncedAt: new Date().toISOString(),
+            error:
+              err instanceof Error
+                ? err.message
+                : "Background Firestore sync failed.",
+          });
+        }
+      })();
+    },
+    [googleUser, settings.autoFirestoreSyncOnRender]
+  );
 
   useEffect(() => {
     localStorage.setItem(UI_LANG_KEY, uiLang);
@@ -377,11 +452,13 @@ export default function App() {
             downloadFile,
             dedupeKey: `${proj.id}:${proj.updatedAt}:${proj.status}`,
           });
+
+          triggerBackgroundProjectSync(proj, proj.status);
         }
       }
       prevStatusesRef.current = nextMap;
     },
-    [dispatchOutcomeAlert, uiLang]
+    [dispatchOutcomeAlert, triggerBackgroundProjectSync, uiLang]
   );
 
   const fetchProjects = useCallback(async () => {
@@ -479,14 +556,56 @@ export default function App() {
     });
   }
 
-  async function handleUploadFiles(files: FileList | File[]) {
-    const fileArray = Array.from(files).filter((f) =>
-      f.type.startsWith("video/") ||
-      /\.(mp4|mov|webm|mkv|avi)$/i.test(f.name)
+  function uploadFormDataWithProgress<T>(
+    url: string,
+    formData: FormData,
+    onProgress?: (loaded: number, total: number) => void
+  ): Promise<{ ok: boolean; status: number; data: T }> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.upload.onprogress = (ev) => {
+        if (onProgress) {
+          onProgress(ev.loaded, ev.lengthComputable ? ev.total : ev.loaded);
+        }
+      };
+      xhr.onload = () => {
+        const text = xhr.responseText || "";
+        try {
+          const parsed = text ? (JSON.parse(text) as T) : ({} as T);
+          resolve({
+            ok: xhr.status >= 200 && xhr.status < 300,
+            status: xhr.status,
+            data: parsed,
+          });
+        } catch {
+          reject(
+            new Error(
+              `Server returned non-JSON response (HTTP ${xhr.status}). Please retry.`
+            )
+          );
+        }
+      };
+      xhr.onerror = () => {
+        reject(new Error("Network error while uploading video."));
+      };
+      xhr.send(formData);
+    });
+  }
+
+  async function handleUploadFiles(
+    files: FileList | File[],
+    options?: UploadFilesOptions
+  ): Promise<ProjectRecord[]> {
+    const fileArray = Array.from(files).filter(
+      (f) =>
+        f.type.startsWith("video/") ||
+        /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(f.name)
     );
     if (fileArray.length === 0) {
-      setGlobalError("Please select valid video files (MP4, MOV, WebM, MKV).");
-      return;
+      const msg = "Please select valid video files (MP4, MOV, WebM, MKV, AVI).";
+      setGlobalError(msg);
+      throw new Error(msg);
     }
 
     setUploading(true);
@@ -494,30 +613,94 @@ export default function App() {
     try {
       const formData = new FormData();
       fileArray.forEach((f) => formData.append("videos", f));
-      formData.append("targetLanguage", settings.targetLanguage || "km");
+      formData.append(
+        "targetLanguage",
+        options?.targetLanguage || settings.targetLanguage || "km"
+      );
 
-      const { res, data } = await fetchJsonWithRetry<{
-        projects?: ProjectRecord[];
-        error?: string;
-      }>("/api/videos/upload", {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) {
-        throw new Error(data.error || "Video upload failed.");
+      let uploaded: ProjectRecord[] = [];
+      if (options?.onProgress) {
+        const { ok, data } = await uploadFormDataWithProgress<{
+          projects?: ProjectRecord[];
+          error?: string;
+        }>("/api/videos/upload", formData, options.onProgress);
+        if (!ok) {
+          throw new Error(data.error || "Video upload failed.");
+        }
+        uploaded = (data.projects || []) as ProjectRecord[];
+      } else {
+        const { res, data } = await fetchJsonWithRetry<{
+          projects?: ProjectRecord[];
+          error?: string;
+        }>("/api/videos/upload", {
+          method: "POST",
+          body: formData,
+        });
+        if (!res.ok) {
+          throw new Error(data.error || "Video upload failed.");
+        }
+        uploaded = (data.projects || []) as ProjectRecord[];
       }
 
-      const uploaded = (data.projects || []) as ProjectRecord[];
       await fetchProjects();
       await fetchProviderStatus();
       if (uploaded[0]) {
         setActiveProjectId(uploaded[0].id);
       }
       setActiveTab("projects");
+      if (options?.autoStart && uploaded.length > 0) {
+        void runQueueLoop(uploaded);
+      }
+      return uploaded;
     } catch (err) {
-      setGlobalError(
-        err instanceof Error ? err.message : "Failed to upload video."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to upload video.";
+      setGlobalError(msg);
+      throw new Error(msg);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleImportVideoUrl(
+    options: ImportUrlOptions
+  ): Promise<ProjectRecord | null> {
+    setUploading(true);
+    setGlobalError(null);
+    try {
+      const { res, data } = await fetchJsonWithRetry<{
+        project?: ProjectRecord;
+        error?: string;
+      }>("/api/videos/import-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: options.url,
+          title: options.title,
+          targetLanguage:
+            options.targetLanguage || settings.targetLanguage || "km",
+        }),
+      });
+      if (!res.ok || !data.project) {
+        throw new Error(data.error || "Failed to import video from URL.");
+      }
+
+      const imported = data.project;
+      await fetchProjects();
+      await fetchProviderStatus();
+      setActiveProjectId(imported.id);
+      setActiveTab("projects");
+      if (options.autoStart) {
+        void runQueueLoop([imported]);
+      }
+      return imported;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Failed to import video from URL.";
+      setGlobalError(msg);
+      throw new Error(msg);
     } finally {
       setUploading(false);
     }
@@ -664,12 +847,16 @@ export default function App() {
         ref={quickImportRef}
         type="file"
         multiple
-        accept="video/*"
+        accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v"
         onChange={(e) => {
-          if (e.target.files?.length) handleUploadFiles(e.target.files);
+          if (e.target.files?.length) {
+            void handleUploadFiles(e.target.files).catch(() => {
+              // Error already surfaced in globalError banner
+            });
+          }
           e.target.value = "";
         }}
-        className="hidden"
+        className="sr-only"
       />
 
       <NavShell
@@ -712,7 +899,12 @@ export default function App() {
               uiLang={uiLang}
               projects={projects}
               providerStatus={providerStatus}
+              uploading={uploading}
+              defaultTargetLanguage={settings.targetLanguage || "km"}
+              googleUser={googleUser}
               onTriggerImport={() => quickImportRef.current?.click()}
+              onUploadFiles={handleUploadFiles}
+              onImportUrl={handleImportVideoUrl}
               onOpenDriveModal={() => setDriveModalOpen(true)}
               onOpenStudio={(sub) => {
                 setStudioSubTab(sub);
@@ -735,7 +927,11 @@ export default function App() {
               queueRunning={queueRunning}
               queuePaused={queuePaused}
               uploading={uploading}
-              onUploadFiles={handleUploadFiles}
+              onUploadFiles={async (files) => {
+                await handleUploadFiles(files).catch(() => {
+                  // Error already surfaced in globalError banner
+                });
+              }}
               onStartQueue={handleStartQueue}
               onPauseQueue={handlePauseQueue}
               onResumeQueue={handleResumeQueue}
@@ -843,9 +1039,11 @@ export default function App() {
               onGoogleLogout={handleGoogleLogout}
               onOpenDriveModal={() => setDriveModalOpen(true)}
               onSyncPreferencesToCloud={handleSyncPreferencesToCloud}
+              onToggleAutoFirestoreSync={handleToggleAutoFirestoreSync}
               cloudSyncing={cloudSyncing}
               cloudSyncFeedback={cloudSyncFeedback}
               cloudProjectsCount={cloudProjects.length}
+              lastAutoSync={lastAutoSync}
             />
           )}
         </div>

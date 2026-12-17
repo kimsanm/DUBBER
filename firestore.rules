@@ -75,6 +75,7 @@ service cloud.firestore {
           'gpuHardwareAcceleration',
           'speakingSpeed',
           'audioOffsetMs',
+          'autoFirestoreSyncOnRender',
           'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -100,6 +101,7 @@ service cloud.firestore {
         && data.audioOffsetMs is number
         && data.audioOffsetMs >= -2000
         && data.audioOffsetMs <= 2000
+        && (!('autoFirestoreSyncOnRender' in data) || data.autoFirestoreSyncOnRender is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -216,6 +218,7 @@ service cloud.firestore {
             'gpuHardwareAcceleration',
             'speakingSpeed',
             'audioOffsetMs',
+            'autoFirestoreSyncOnRender',
             'updatedAt'
           ])
           && hasUserProfile(userId);

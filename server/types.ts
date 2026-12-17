@@ -44,6 +44,7 @@ export interface EngineSettings {
   mergeSegments: boolean;
   separateMode: "cpu" | "gpu" | "cloud";
   gpuHardwareAcceleration: boolean;
+  autoFirestoreSyncOnRender?: boolean;
 }
 
 export interface SubtitleStyle {

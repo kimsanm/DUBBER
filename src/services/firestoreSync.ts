@@ -75,6 +75,7 @@ export async function saveEnginePreferencesToCloud(
       gpuHardwareAcceleration: Boolean(settings.gpuHardwareAcceleration),
       speakingSpeed: Math.min(2.0, Math.max(0.5, Number(settings.speakingSpeed) || 1.0)),
       audioOffsetMs: Math.min(2000, Math.max(-2000, Number(settings.audioOffsetMs) || 0)),
+      autoFirestoreSyncOnRender: settings.autoFirestoreSyncOnRender !== false,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -98,6 +99,10 @@ export async function loadEnginePreferencesFromCloud(
       gpuHardwareAcceleration: Boolean(d.gpuHardwareAcceleration),
       speakingSpeed: Number(d.speakingSpeed) || 1.0,
       audioOffsetMs: Number(d.audioOffsetMs) || 0,
+      autoFirestoreSyncOnRender:
+        typeof d.autoFirestoreSyncOnRender === "boolean"
+          ? d.autoFirestoreSyncOnRender
+          : true,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, prefPath);
@@ -114,29 +119,55 @@ export async function syncProjectMetadataToCloud(
   try {
     const ref = doc(db, "users", uid, "savedProjects", safeDocId);
     const snap = await getDoc(ref);
+    const existingData = snap.exists() ? snap.data() : null;
 
     // Terminal state lock: do not mutate documents already finalized in Firestore
-    if (snap.exists() && snap.data().status === "Completed") {
+    if (existingData && existingData.status === "Completed") {
       return;
     }
 
+    const isStatusTransition = Boolean(
+      existingData && existingData.status !== project.status
+    );
+
+    const sanitizedTitle = (project.title || "Untitled").slice(0, 200);
+    const sanitizedFolder = (
+      project.folderName.replace(/[^a-zA-Z0-9_-]/g, "_") || "Project"
+    ).slice(0, 100);
+
+    // Match Firestore rules action branches: on a status transition, keep title/folderName
+    // unchanged in the same write so affectedKeys strictly matches the status-update branch.
     const basePayload: Record<string, unknown> = {
       ownerId: uid,
-      title: (project.title || "Untitled").slice(0, 200),
-      folderName: (project.folderName.replace(/[^a-zA-Z0-9_-]/g, "_") || "Project").slice(0, 100),
+      title: isStatusTransition && existingData?.title ? existingData.title : sanitizedTitle,
+      folderName:
+        isStatusTransition && existingData?.folderName
+          ? existingData.folderName
+          : sanitizedFolder,
       sourceLanguage: (project.sourceLanguage || "Auto").slice(0, 40),
       targetLanguage: (project.targetLanguage || "km").slice(0, 16),
       status: project.status,
       progress: Math.min(100, Math.max(0, Math.round(project.progress || 0))),
       updatedAt: serverTimestamp(),
-      createdAt: snap.exists() ? snap.data().createdAt : serverTimestamp(),
+      createdAt: existingData ? existingData.createdAt : serverTimestamp(),
     };
 
-    if (driveRefs?.driveSourceFileId) {
-      basePayload.driveSourceFileId = driveRefs.driveSourceFileId.slice(0, 160);
+    const resolvedSourceDriveId =
+      driveRefs?.driveSourceFileId ||
+      (typeof existingData?.driveSourceFileId === "string"
+        ? existingData.driveSourceFileId
+        : undefined);
+    const resolvedExportDriveId =
+      driveRefs?.driveExportFileId ||
+      (typeof existingData?.driveExportFileId === "string"
+        ? existingData.driveExportFileId
+        : undefined);
+
+    if (resolvedSourceDriveId) {
+      basePayload.driveSourceFileId = resolvedSourceDriveId.slice(0, 160);
     }
-    if (driveRefs?.driveExportFileId) {
-      basePayload.driveExportFileId = driveRefs.driveExportFileId.slice(0, 160);
+    if (resolvedExportDriveId) {
+      basePayload.driveExportFileId = resolvedExportDriveId.slice(0, 160);
     }
 
     await setDoc(ref, basePayload);

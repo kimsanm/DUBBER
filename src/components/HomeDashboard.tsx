@@ -1,3 +1,4 @@
+import { User } from "firebase/auth";
 import {
   ArrowRight,
   BookOpen,
@@ -11,12 +12,25 @@ import {
 } from "lucide-react";
 import { formatBytes, formatDuration, UI_COPY } from "../i18n/strings";
 import { NavTab, ProjectRecord, ProviderStatus, StudioSubTab, UiLang } from "../types";
+import {
+  ImportUrlOptions,
+  UploadFilesOptions,
+  VideoImportPanel,
+} from "./VideoImportPanel";
 
 interface HomeDashboardProps {
   uiLang: UiLang;
   projects: ProjectRecord[];
   providerStatus: ProviderStatus | null;
+  uploading: boolean;
+  defaultTargetLanguage: string;
+  googleUser?: User | null;
   onTriggerImport: () => void;
+  onUploadFiles: (
+    files: FileList | File[],
+    options?: UploadFilesOptions
+  ) => Promise<ProjectRecord[]>;
+  onImportUrl: (options: ImportUrlOptions) => Promise<ProjectRecord | null>;
   onOpenDriveModal?: () => void;
   onOpenStudio: (subTab: StudioSubTab) => void;
   onNavigate: (tab: NavTab) => void;
@@ -27,7 +41,12 @@ export function HomeDashboard({
   uiLang,
   projects,
   providerStatus,
+  uploading,
+  defaultTargetLanguage,
+  googleUser = null,
   onTriggerImport,
+  onUploadFiles,
+  onImportUrl,
   onOpenDriveModal,
   onOpenStudio,
   onNavigate,
@@ -90,44 +109,16 @@ export function HomeDashboard({
 
   return (
     <div className="space-y-6">
-      {/* Welcome Banner & Start New Project CTA */}
-      <section className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 sm:p-7">
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5 text-xs font-semibold text-cyan-400">
-              <Clapperboard className="h-4 w-4" />
-              <span>PRO DUBBER</span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              {copy.welcomeTitle}
-            </h1>
-            <p className="max-w-2xl text-sm text-slate-300">
-              {copy.welcomeSub}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onTriggerImport}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 whitespace-nowrap"
-            >
-              <FolderPlus className="h-4 w-4" />
-              <span>{copy.startNew}</span>
-            </button>
-            {onOpenDriveModal && (
-              <button
-                type="button"
-                onClick={onOpenDriveModal}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-400/40 bg-[#15243D] px-4 py-2.5 text-sm font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20 hover:text-white whitespace-nowrap"
-              >
-                <HardDrive className="h-4 w-4 text-cyan-400" />
-                <span>{uiLang === "km" ? "Google Drive / Picker" : "Import from Drive"}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
+      {/* Interactive Video Import Module */}
+      <VideoImportPanel
+        uiLang={uiLang}
+        uploading={uploading}
+        defaultTargetLanguage={defaultTargetLanguage}
+        googleUser={googleUser}
+        onUploadFiles={onUploadFiles}
+        onImportUrl={onImportUrl}
+        onOpenDriveModal={onOpenDriveModal}
+      />
 
       {/* 4 Core Studio Launchers */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -74,6 +74,10 @@
         "audioOffsetMs": {
           "type": "number"
         },
+        "autoFirestoreSyncOnRender": {
+          "type": "boolean",
+          "description": "Automatically sync project states to Firestore in the background whenever a render job finishes."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
